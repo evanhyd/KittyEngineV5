@@ -1349,3 +1349,76 @@ TEST(InternalIterativeDeepening, ReducesSearchTreeWhenNoTTMovePresent) {
   // Without a TT move, IID reduces depth by 1, exploring fewer nodes than full search
   EXPECT_LT(resultWithIid.nodes, resultNoIid.nodes);
 }
+
+TEST(ZobristPawnHash, IncrementalMatchesFreshPositionAcrossAllMoveTypes) {
+  // Position with en passant, promotion, pawn capture, piece capture, and castling available.
+  const std::array<std::string_view, 3> fens = {
+    fen::kStartPosition,
+    fen::kKiwipete,
+    "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq c6 0 1"
+  };
+
+  for (const std::string_view fenStr : fens) {
+    BoardState state{fenStr};
+    const auto originalPawnHash = state.getPawnHash();
+
+    // Null move preserves pawn hash.
+    if (state.getSide() == White) {
+      const MoveUndo nullUndo = state.makeMove<White, true>();
+      EXPECT_EQ(state.getPawnHash(), originalPawnHash);
+      state.unmakeMove<White, true>(Move{}, nullUndo);
+      EXPECT_EQ(state.getPawnHash(), originalPawnHash);
+
+      MoveList moves;
+      state.generateMoves<White>(moves);
+      for (const Move& move : moves) {
+        const MoveUndo undo = state.makeMove<White>(move);
+        BoardState fresh{notation::boardToFen(state)};
+        EXPECT_EQ(state.getPawnHash(), fresh.getPawnHash());
+        state.unmakeMove<White>(move, undo);
+        EXPECT_EQ(state.getPawnHash(), originalPawnHash);
+      }
+    }
+  }
+}
+
+TEST(PawnCorrectionHistory, ConvergesClampsAndRespectsSide) {
+  searching::HistoryHeuristics hh{800, 1200, 500, 400, 0.001, 0.0, 1.0};
+  const ZobristHash::Hash pawnKey = 0x123456789ABCDEF0ULL;
+
+  EXPECT_EQ(hh.getPawnCorrection<White>(pawnKey), 0);
+  EXPECT_EQ(hh.getPawnCorrection<Black>(pawnKey), 0);
+
+  for (int i = 0; i < 200; ++i) {
+    hh.updatePawnCorrection<White>(pawnKey, 8, 120);
+  }
+  EXPECT_NEAR(hh.getPawnCorrection<White>(pawnKey), 120, 1);
+  EXPECT_EQ(hh.getPawnCorrection<Black>(pawnKey), 0);
+
+  // Extreme error clamps to [-256, 256].
+  for (int i = 0; i < 200; ++i) {
+    hh.updatePawnCorrection<Black>(pawnKey, 12, -1000);
+  }
+  EXPECT_EQ(hh.getPawnCorrection<Black>(pawnKey), -256);
+
+  hh.clear();
+  EXPECT_EQ(hh.getPawnCorrection<White>(pawnKey), 0);
+  EXPECT_EQ(hh.getPawnCorrection<Black>(pawnKey), 0);
+}
+
+TEST(PawnCorrectionHistory, ConfigSerializesAndDeserializesWeight) {
+  searching::NegamaxSearchConfig config = testing_support::makeTestSearchConfig();
+  EXPECT_DOUBLE_EQ(config.pawnCorrectionWeight, 0.5);
+
+  constexpr std::string_view yaml = R"(
+history_heuristics:
+  pawn_correction_weight: 0.75
+)";
+  std::istringstream is{std::string(yaml)};
+  config.deserialize(is);
+  EXPECT_DOUBLE_EQ(config.pawnCorrectionWeight, 0.75);
+
+  std::ostringstream os;
+  config.serialize(os);
+  EXPECT_NE(os.str().find("pawn_correction_weight: 0.75"), std::string::npos);
+}

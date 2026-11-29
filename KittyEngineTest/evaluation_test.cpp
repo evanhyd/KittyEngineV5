@@ -1023,7 +1023,8 @@ namespace {
                                         config.maxFollowupHistory,
                                         config.maxCaptureHistory,
                                         config.lateMoveReductionHistoryK,
-                                        config.lateMoveReductionHistoryB);
+                                        config.lateMoveReductionHistoryB,
+                                        config.pawnCorrectionWeight);
   }
 }
 

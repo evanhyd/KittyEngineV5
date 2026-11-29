@@ -109,6 +109,25 @@ namespace bb::searching {
              (isBadViolent || (!isViolent && !historyHeuristics_.isKillerMove(ply, move)));
     }
 
+    template <Side side>
+    int32_t computeCorrectStaticScore(int32_t staticScore, ZobristHash::Hash pawnHash) const noexcept {
+      return clampToNonMateScore(staticScore + historyHeuristics_.template getPawnCorrection<side>(pawnHash));
+    }
+
+    static bool canUpdatePawnCorrection(bool inCheck, Move bestMove, int32_t score,
+                                        int32_t correctStaticScore, TranspositionTable::ScoreType scoreType) noexcept {
+      if (inCheck || isCheckmateScore(score) || (bestMove && bestMove.isViolentMove())) {
+        return false;
+      }
+      if (scoreType == TranspositionTable::ScoreType::LowerBound) {
+        return score > correctStaticScore;
+      }
+      if (scoreType == TranspositionTable::ScoreType::UpperBound) {
+        return score < correctStaticScore;
+      }
+      return true;
+    }
+
 
     // History heuristics.
     template <Side side>
@@ -292,7 +311,10 @@ namespace bb::searching {
       StagedMovePicker picker(ply, prev1, prev2, historyHeuristics_);
       const bool inCheck = frame->template isInCheck<meta.side>(context.state);
       const int32_t staticScore = !inCheck ? frame->getStaticScore(context.state, evalPolicy_) : 0;
-      const bool isImproved = meta.isInternal() && !inCheck && frame->isImproving(ply, staticScore, config_.improvingThreshold);
+      const int32_t correctStaticScore = !inCheck
+        ? frame->getCorrectStaticScore([&]() noexcept { return computeCorrectStaticScore<meta.side>(staticScore, context.state.getPawnHash()); })
+        : 0;
+      const bool isImproved = meta.isInternal() && !inCheck && frame->isImproving(ply, correctStaticScore, config_.improvingThreshold);
 
 
       if constexpr (meta.isInternal()) {
@@ -301,7 +323,7 @@ namespace bb::searching {
           if (canApplyStaticPruning<meta.side>(context.state, inCheck, beta)) {
 
             // Reverse Futility Pruning.
-            if (canApplyReverseFutilityPruning(depth, staticScore, beta, isImproved)) {
+            if (canApplyReverseFutilityPruning(depth, correctStaticScore, beta, isImproved)) {
               const Eval eval(beta, false);
               storeTT<false, TranspositionTable::ScoreType::LowerBound>(context, frame, depth, eval, ttEval.move, inCheck);
               return eval;
@@ -309,9 +331,8 @@ namespace bb::searching {
 
             // Null Move Pruning. Disable near leaves. Disable consecutive null moves.
             if constexpr (meta.canNullMove) {
-              if (canApplyNullMovePruning(depth, staticScore, beta)) {
-                const int32_t evalMargin = staticScore - beta;
-                const int evalBonus = isImproved ? std::min(config_.nullMoveMaxEvalBonus, static_cast<int>(evalMargin / config_.nullMoveEvalDivisor)) : 0;
+              if (canApplyNullMovePruning(depth, correctStaticScore, beta)) {
+                const int evalBonus = isImproved ? std::min(config_.nullMoveMaxEvalBonus, static_cast<int>((correctStaticScore - beta) / config_.nullMoveEvalDivisor)) : 0;
                 int reduction = config_.nullMoveBase + depth / config_.nullMoveDepthDivisor + evalBonus;
                 reduction = std::clamp(reduction, 1, depth - 1);
                 assert(depth - reduction >= 1);
@@ -353,11 +374,10 @@ namespace bb::searching {
             return Eval(evaluation::kCheckmateLossScore + ply, false);
           }
         } else {
-          const int32_t standPat = staticScore;
-          if (standPat >= beta) {
+          if (correctStaticScore >= beta) {
             return Eval(beta, false);
           }
-          bestEval.score = std::max(alpha, standPat);
+          bestEval.score = std::max(alpha, correctStaticScore);
           context.state.template generateMoves<meta.side, true>(picker.moves());
           if (picker.moves().empty()) {
             return bestEval;
@@ -393,7 +413,7 @@ namespace bb::searching {
                 continue;
               }
               // Futility Pruning.
-              if (canApplyFutilityPruning(depth, ply, staticScore, bestEval.score, isImproved, move)) {
+              if (canApplyFutilityPruning(depth, ply, correctStaticScore, bestEval.score, isImproved, move)) {
                 continue;
               }
             } else if (canApplySeePruning(depth, move, heuristicScore)) {
@@ -463,6 +483,9 @@ namespace bb::searching {
           if constexpr (meta.isInternal() && !meta.isSingularSearch) {
             storeTT<meta.isPV, TranspositionTable::ScoreType::LowerBound>(context, frame, depth, eval, move, inCheck);
             recordCutoff<meta.side>(ply, depth, picker.moves(), i, move, undo.capturedPiece, prev1, prev2);
+            if (canUpdatePawnCorrection(inCheck, move, eval.score, correctStaticScore, TranspositionTable::ScoreType::LowerBound)) {
+              historyHeuristics_.template updatePawnCorrection<meta.side>(context.state.getPawnHash(), depth, eval.score - staticScore);
+            }
           }
           return eval;
         }
@@ -481,14 +504,14 @@ namespace bb::searching {
       // Fail low or improved alpha.
       if constexpr (meta.isInternal() && !meta.isSingularSearch) {
         const Move storedMove = bestMove ? bestMove : ttEval.move;
-        if constexpr (meta.isPV) {
-          if (bestEval.score <= alpha) {
-            storeTT<true, TranspositionTable::ScoreType::UpperBound>(context, frame, depth, bestEval, storedMove, inCheck);
-          } else {
-            storeTT<true, TranspositionTable::ScoreType::Exact>(context, frame, depth, bestEval, storedMove, inCheck);
-          }
+        const auto scoreType = (meta.isPV && bestEval.score > alpha) ? TranspositionTable::ScoreType::Exact : TranspositionTable::ScoreType::UpperBound;
+        if (scoreType == TranspositionTable::ScoreType::Exact) {
+          storeTT<true, TranspositionTable::ScoreType::Exact>(context, frame, depth, bestEval, storedMove, inCheck);
         } else {
-          storeTT<false, TranspositionTable::ScoreType::UpperBound>(context, frame, depth, bestEval, storedMove, inCheck);
+          storeTT<meta.isPV, TranspositionTable::ScoreType::UpperBound>(context, frame, depth, bestEval, storedMove, inCheck);
+        }
+        if (canUpdatePawnCorrection(inCheck, bestMove, bestEval.score, correctStaticScore, scoreType)) {
+          historyHeuristics_.template updatePawnCorrection<meta.side>(context.state.getPawnHash(), depth, bestEval.score - staticScore);
         }
       }
       return bestEval;
@@ -505,7 +528,8 @@ namespace bb::searching {
                  searchConfig.maxFollowupHistory,
                  searchConfig.maxCaptureHistory,
                  searchConfig.lateMoveReductionHistoryK,
-                 searchConfig.lateMoveReductionHistoryB) {
+                 searchConfig.lateMoveReductionHistoryB,
+                 searchConfig.pawnCorrectionWeight) {
       for (int depth = std::max(0, config_.lateMoveReductionDepth); depth < lateMoveReductions_.size(); ++depth) {
         const double lnDepth = std::log(double(depth));
         for (int i = 1; i < lateMoveReductions_[depth].size(); ++i) {
@@ -543,6 +567,7 @@ namespace bb::searching {
         // TODO: Fix this brittle design.
         frame->clear();
         frame->staticScore = evalPolicy_.evaluate(state);
+        frame->correctStaticScore = computeCorrectStaticScore<side>(*frame->staticScore, state.getPawnHash());
         frame->inCheck = state.template isInCheck<side>();
       }
 

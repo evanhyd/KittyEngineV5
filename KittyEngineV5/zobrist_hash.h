@@ -12,20 +12,30 @@ namespace bb {
   public:
     using Hash = uint64_t;
 
-    constexpr void set(Hash hash) noexcept {
+    constexpr void set(Hash hash, Hash pawnHash) noexcept {
       hash_ = hash;
+      pawnHash_ = pawnHash;
     }
 
     constexpr Hash hash() const noexcept {
       return hash_;
     }
 
+    constexpr Hash pawnHash() const noexcept {
+      return pawnHash_;
+    }
+
     constexpr void reset() noexcept {
       hash_ = 0;
+      pawnHash_ = 0;
     }
 
     constexpr void markPiece(Side side, Piece piece, Square square) noexcept {
-      hash_ ^= kPieceHashes[side][piece][square];
+      const Hash key = kPieceHashes[side][piece][square];
+      hash_ ^= key;
+      if (piece == Pawn) {
+        pawnHash_ ^= key;
+      }
     }
 
     constexpr void markSide() noexcept {
@@ -43,7 +53,8 @@ namespace bb {
     }
 
   private:
-    Hash hash_;
+    Hash hash_{};
+    Hash pawnHash_{};
 
     struct SplitMix64 {
       Hash state = 0;

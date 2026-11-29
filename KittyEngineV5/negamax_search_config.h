@@ -42,11 +42,6 @@ namespace bb::searching {
     int lateMovePruningMultiplier;
     int lateMovePruningBase;
 
-    // History Pruning
-    static constexpr int historyPruningDepth = 4;
-    int32_t historyPruningMultiplier;
-    int32_t historyPruningBase;
-
     // Late Move Reductions
     static constexpr int lateMoveReductionDepth = 3;
     double lateMoveReductionBase;
@@ -71,6 +66,7 @@ namespace bb::searching {
     int32_t maxRefutationHistory;
     int32_t maxFollowupHistory;
     int32_t maxCaptureHistory;
+    double pawnCorrectionWeight;
 
     // Safety and Stability Invariants
     static constexpr int kNullMoveMinPieces = 2;
@@ -102,9 +98,6 @@ namespace bb::searching {
         "late_move_pruning:\n"
         "  multiplier: {}\n"
         "  base: {}\n\n"
-        "history_pruning:\n"
-        "  multiplier: {}\n"
-        "  base: {}\n\n"
         "late_move_reductions:\n"
         "  base: {}\n"
         "  divisor: {}\n"
@@ -120,7 +113,8 @@ namespace bb::searching {
         "  max_quiet_history: {}\n"
         "  max_refutation_history: {}\n"
         "  max_followup_history: {}\n"
-        "  max_capture_history: {}\n",
+        "  max_capture_history: {}\n"
+        "  pawn_correction_weight: {}\n",
         aspirationWindow,
         aspirationWindowDivisor,
         improvingThreshold,
@@ -138,8 +132,6 @@ namespace bb::searching {
         seePruningBase,
         lateMovePruningMultiplier,
         lateMovePruningBase,
-        historyPruningMultiplier,
-        historyPruningBase,
         lateMoveReductionBase,
         lateMoveReductionDivisor,
         lateMoveReductionHistoryK,
@@ -151,7 +143,8 @@ namespace bb::searching {
         maxQuietHistory,
         maxRefutationHistory,
         maxFollowupHistory,
-        maxCaptureHistory
+        maxCaptureHistory,
+        pawnCorrectionWeight
       );
       stream << out;
     }
@@ -267,12 +260,6 @@ namespace bb::searching {
         } else if (matchesKey(section, rawKey, "latemovepruningbase")) {
           parseInt(rawVal, lateMovePruningBase);
         }
-        // History Pruning
-        else if (matchesKey(section, rawKey, "historypruningmultiplier")) {
-          parseInt(rawVal, historyPruningMultiplier);
-        } else if (matchesKey(section, rawKey, "historypruningbase")) {
-          parseInt(rawVal, historyPruningBase);
-        }
         // LMR
         else if (matchesKey(section, rawKey, "latemovereductionsbase")) {
           parseDouble(rawVal, lateMoveReductionBase);
@@ -304,6 +291,8 @@ namespace bb::searching {
           parseInt(rawVal, maxFollowupHistory);
         } else if (matchesKey(section, rawKey, "historyheuristicsmaxcapturehistory")) {
           parseInt(rawVal, maxCaptureHistory);
+        } else if (matchesKey(section, rawKey, "historyheuristicspawncorrectionweight")) {
+          parseDouble(rawVal, pawnCorrectionWeight);
         }
       }
     }
