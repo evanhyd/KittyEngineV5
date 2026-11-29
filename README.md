@@ -47,7 +47,7 @@ Options:
 ### Search (`NegamaxSearchPolicy`)
 - Principal Variation Search (PVS) with iterative deepening.
 - Aspiration windows.
-- In-check search extensions.
+- In-check and singular extensions.
 - In-place triangular PV table.
 - Repetition and 50-move draw detection.
 - In-place staged move picker.
@@ -57,6 +57,7 @@ Options:
   - 1-ply continuation / refutation history
   - 2-ply followup history
   - Piece-to-victim capture history
+  - Pawn correction history
   - Killer moves (2 slots per ply)
   - Improving heuristic
 - Pruning and reductions:
@@ -66,6 +67,8 @@ Options:
   - SEE pruning
   - Late move pruning (LMP)
   - Late move reductions (LMR)
+  - Internal iterative reduction (IIR)
+  - Multi-cut pruning
   - Quiescence search
 - Runtime YAML search configuration (`--search_config`).
 
