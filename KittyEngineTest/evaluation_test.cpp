@@ -1178,7 +1178,7 @@ TEST(StagedMovePicker, PreservesMoveCountAndIntegrityAcrossStages) {
   searching::HistoryHeuristics history = makeTestHistory();
   searching::StagedMovePicker picker(0, {}, {}, history);
   state.generateMoves<White>(picker.moves());
-  ASSERT_GT(picker.size(), 0);
+  ASSERT_GT(picker.moves().size(), 0);
 
   const MoveList originalMoves = picker.moves();
 
@@ -1233,7 +1233,7 @@ TEST(StagedMovePicker, CachesExactSEEForViolentMoves) {
   searching::HistoryHeuristics history = makeTestHistory();
   searching::StagedMovePicker picker(0, {}, {}, history);
   state.generateMoves<White>(picker.moves());
-  const size_t totalMoves = picker.size();
+  const size_t totalMoves = picker.moves().size();
 
   for (size_t i = 0; i < totalMoves; ++i) {
     const auto [m, heuristicScore] = picker.pick<kMeta>(Move{}, state);
@@ -1264,7 +1264,7 @@ TEST(StagedMovePicker, StrictStageOrderMaintained) {
 
     searching::StagedMovePicker picker(0, {}, {}, history);
     state.generateMoves<White>(picker.moves());
-    const size_t totalMoves = picker.size();
+    const size_t totalMoves = picker.moves().size();
     if (totalMoves == 0) continue;
 
     int lastStage = 0; // 1: GoodViolent, 2: Quiet/Killer, 3: BadViolent
@@ -1350,7 +1350,7 @@ TEST(StagedMovePicker, RePickRestoresStageAndPointersWithoutLosingMoves) {
   searching::HistoryHeuristics history = makeTestHistory();
   searching::StagedMovePicker picker(0, {}, {}, history);
   state.generateMoves<White>(picker.moves());
-  const size_t totalMoves = picker.size();
+  const size_t totalMoves = picker.moves().size();
   ASSERT_GT(totalMoves, 0);
 
   MoveList firstPass;

@@ -45,10 +45,6 @@ namespace bb::user_interface {
 
     static constexpr auto kSearchFlushInterval = std::chrono::seconds{1};
 
-    void flushUci() {
-      uciOutput_.flush();
-    }
-
     void reportProtocolError(std::string_view message) {
       uciBuffer_.clear();
       uciBuffer_ += "info string error: ";
@@ -57,10 +53,11 @@ namespace bb::user_interface {
       }
       uciBuffer_.push_back('\n');
       uciOutput_.write(uciBuffer_.data(), static_cast<std::streamsize>(uciBuffer_.size()));
-      flushUci();
+      uciOutput_.flush();
     }
 
-    void renderState(const BoardState& state) {
+    void render() {
+      const BoardState& state = board_.getState();
       printBuffer_.clear();
       for (Square rank = 0; rank < kBoardLenSize; ++rank) {
         printBuffer_ += "  -------------------------------\n ";
@@ -98,10 +95,6 @@ namespace bb::user_interface {
       }
     }
 
-    void render() {
-      renderState(board_.getState());
-    }
-
   public:
     TerminalUI(BoardT& board, std::istream& uciInput, std::ostream& uciOutput,
                std::ostream& humanOutput)
@@ -120,12 +113,12 @@ namespace bb::user_interface {
         [this] {
           static constexpr std::string_view kUciOk = "id name KittyEngineV5\nid author UnboxTheCat\nuciok\n";
           uciOutput_.write(kUciOk.data(), static_cast<std::streamsize>(kUciOk.size()));
-          flushUci();
+          uciOutput_.flush();
         },
         [this] {
           static constexpr std::string_view kReadyOk = "readyok\n";
           uciOutput_.write(kReadyOk.data(), static_cast<std::streamsize>(kReadyOk.size()));
-          flushUci();
+          uciOutput_.flush();
         },
         [this] {
           board_.newGame();
@@ -252,7 +245,7 @@ namespace bb::user_interface {
             // to keep GUIs updated without stalling fast microsecond depths.
             const auto now = std::chrono::steady_clock::now();
             if (now - lastFlushTime >= kSearchFlushInterval) {
-              flushUci();
+              uciOutput_.flush();
               lastFlushTime = now;
             }
           });
@@ -267,7 +260,7 @@ namespace bb::user_interface {
           }
           uciBuffer_.push_back('\n');
           uciOutput_.write(uciBuffer_.data(), static_cast<std::streamsize>(uciBuffer_.size()));
-          flushUci();
+          uciOutput_.flush();
         },
         [this] {
           running_ = false;
@@ -294,7 +287,7 @@ namespace bb::user_interface {
         } catch (const std::exception& error) {
           reportProtocolError(error.what());
         }
-        flushUci();
+        uciOutput_.flush();
       }
     }
   };

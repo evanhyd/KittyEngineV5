@@ -527,15 +527,6 @@ namespace bb::searching {
       rootMoves_.clear();
     }
 
-    static bool isCheckmateScore(int32_t score) noexcept {
-      return searching::isCheckmateScore(score);
-    }
-
-    template <bool Add>
-    void markPiece(Side side, Piece piece, Square square) noexcept {
-      evalPolicy_.template markPiece<Add>(side, piece, square);
-    }
-
     template <Side side>
     SearchResult search(BoardState& state, const SearchParam& param) {
       constexpr NodeMeta meta(side, NodeMeta::NodeType::Internal, true, true, false);
@@ -603,7 +594,7 @@ namespace bb::searching {
         pvTable_.clear(0);
 
         movePicker.rePick();
-        const size_t totalMoves = movePicker.size();
+        const size_t totalMoves = movePicker.moves().size();
         for (size_t i = 0; i < totalMoves; ++i) {
           const auto [move, heuristicScore] = movePicker.pick<meta>(ttEval.move, state);
 
