@@ -99,5 +99,6 @@ namespace bb {
     int halfmove;
     int fullmove;
     ZobristHash::Hash hash;
+    ZobristHash::Hash pawnHash;
   };
 }

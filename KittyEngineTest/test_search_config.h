@@ -46,10 +46,6 @@ late_move_pruning:
   multiplier: 2
   base: 6
 
-history_pruning:
-  multiplier: -300
-  base: -500
-
 late_move_reductions:
   base: 0.7844
   divisor: 2.69
@@ -69,6 +65,7 @@ history_heuristics:
   max_refutation_history: 1230
   max_followup_history: 500
   max_capture_history: 400
+  pawn_correction_weight: 0.5
 )";
     std::istringstream fallbackStream{std::string(baselineYaml)};
     config.deserialize(fallbackStream);

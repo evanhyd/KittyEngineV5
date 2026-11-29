@@ -79,6 +79,7 @@ namespace bb {
     constexpr auto getHalfmove() const noexcept { return halfmove_; }
     constexpr auto getFullmove() const noexcept { return fullmove_; }
     constexpr ZobristHash::Hash getHash() const noexcept { return zobrist_.hash(); }
+    constexpr ZobristHash::Hash getPawnHash() const noexcept { return zobrist_.pawnHash(); }
 
     template <Side side>
     constexpr size_t countMMPiece() const noexcept {
@@ -370,6 +371,7 @@ namespace bb {
         .halfmove = halfmove_,
         .fullmove = fullmove_,
         .hash = zobrist_.hash(),
+        .pawnHash = zobrist_.pawnHash(),
       };
 
       if constexpr (!isNullMove) {
@@ -495,7 +497,7 @@ namespace bb {
       halfmove_ = undo.halfmove;
       fullmove_ = undo.fullmove;
       side_ = ally;
-      zobrist_.set(undo.hash);
+      zobrist_.set(undo.hash, undo.pawnHash);
     }
   };
   static_assert(std::is_trivially_copyable_v<BoardState>, "BoardState must remain cheap to copy");

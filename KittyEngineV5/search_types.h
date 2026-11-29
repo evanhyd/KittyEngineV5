@@ -14,9 +14,15 @@
 #include <span>
 
 namespace bb::searching {
+  inline constexpr int32_t kMaxNonMateScore = evaluation::kCheckmateWinScore - 2 * kMaxDepthHardCutoff - 1;
+
   inline bool isCheckmateScore(int32_t score) noexcept {
     const int32_t absScore = std::abs(score);
-    return evaluation::kCheckmateWinScore - 2 * kMaxDepthHardCutoff <= absScore && absScore <= evaluation::kCheckmateWinScore;
+    return absScore > kMaxNonMateScore && absScore <= evaluation::kCheckmateWinScore;
+  }
+
+  inline int32_t clampToNonMateScore(int32_t score) noexcept {
+    return std::clamp(score, -kMaxNonMateScore, kMaxNonMateScore);
   }
 
   // Convert between root-relative and node-relative checkmate distance penalties.
@@ -90,12 +96,14 @@ namespace bb::searching {
     Move move{};
     Move excludedMove{};
     std::optional<int32_t> staticScore;
+    std::optional<int32_t> correctStaticScore;
     std::optional<bool> inCheck;
 
     void clear() noexcept {
       move = Move{};
       excludedMove = Move{};
       staticScore = std::nullopt;
+      correctStaticScore = std::nullopt;
       inCheck = std::nullopt;
     }
 
@@ -105,6 +113,14 @@ namespace bb::searching {
         staticScore = evalPolicy.evaluate(state);
       }
       return *staticScore;
+    }
+
+    template <typename CorrectFn>
+    int32_t getCorrectStaticScore(CorrectFn&& computeCorrect) noexcept {
+      if (!correctStaticScore) {
+        correctStaticScore = computeCorrect();
+      }
+      return *correctStaticScore;
     }
 
     template <Side side>
@@ -123,8 +139,8 @@ namespace bb::searching {
     }
 
     bool isImproving(int ply, int32_t currentStaticScore, int32_t threshold) const noexcept {
-      const auto prevStatic = (ply >= 2 && (this - 2)->staticScore) ? (this - 2)->staticScore
-                            : (ply >= 4 && (this - 4)->staticScore) ? (this - 4)->staticScore
+      const auto prevStatic = (ply >= 2 && (this - 2)->correctStaticScore) ? (this - 2)->correctStaticScore
+                            : (ply >= 4 && (this - 4)->correctStaticScore) ? (this - 4)->correctStaticScore
                             : std::nullopt;
       return prevStatic && (currentStaticScore - *prevStatic >= threshold);
     }
