@@ -188,10 +188,6 @@ namespace bb::searching {
 
     const MoveList& moves() const noexcept { return moves_; }
 
-    size_t size() const noexcept { return moves_.size(); }
-
-    bool empty() const noexcept { return moves_.empty(); }
-
     void rePick() noexcept {
       stage_ = Stage::TTMove;
       current_ = 0;

@@ -497,12 +497,6 @@ namespace bb {
       side_ = ally;
       zobrist_.set(undo.hash);
     }
-
-    template <Side ally, bool isNullMove, typename MoveCallback = NoOpMoveCallback>
-      requires isNullMove
-    constexpr void unmakeMove(const MoveUndo& undo, MoveCallback&& moveCallback = {}) noexcept {
-      unmakeMove<ally, true>(Move{}, undo, std::forward<MoveCallback>(moveCallback));
-    }
   };
   static_assert(std::is_trivially_copyable_v<BoardState>, "BoardState must remain cheap to copy");
 }

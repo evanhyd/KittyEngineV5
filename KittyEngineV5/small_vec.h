@@ -23,11 +23,13 @@ namespace bb {
     constexpr SmallVec() noexcept = default;
     
     SmallVec(const SmallVec& rhs) noexcept {
-      set(rhs);
+      std::copy(rhs.begin(), rhs.end(), begin());
+      size_ = rhs.size_;
     }
 
     SmallVec& operator=(const SmallVec& rhs) noexcept {
-      set(rhs);
+      std::copy(rhs.begin(), rhs.end(), begin());
+      size_ = rhs.size_;
       return *this;
     }
     
@@ -48,11 +50,6 @@ namespace bb {
 
     constexpr const T* data() const noexcept {
       return data_.data();
-    }
-
-    constexpr void set(const SmallVec& rhs) noexcept {
-      std::copy(rhs.begin(), rhs.end(), begin());
-      size_ = rhs.size_;
     }
 
     constexpr auto begin() noexcept {

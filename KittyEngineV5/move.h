@@ -43,13 +43,7 @@ namespace bb {
                 ((static_cast<uint32_t>(promotedPiece) & kGetPieceMask) << 16) |
                 flag) {}
 
-    bool operator==(const Move& rhs) const noexcept {
-      return rawMove == rhs.rawMove;
-    }
-
-    bool operator!=(const Move& rhs) const noexcept {
-      return !(*this == rhs);
-    }
+    constexpr bool operator==(const Move& rhs) const noexcept = default;
 
     operator bool() const noexcept {
       return rawMove != 0;

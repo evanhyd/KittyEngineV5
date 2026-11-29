@@ -64,7 +64,7 @@ namespace bb {
         state_.generateMoves<side>(moves);
         for (const Move& move : moves) {
           if (notation::moveToString(move) == moveStr) {
-            state_.makeMove<side>(move, searchPolicy_);
+            state_.makeMove<side>(move);
             history_.push(state_.getHash());
             return;
           }
