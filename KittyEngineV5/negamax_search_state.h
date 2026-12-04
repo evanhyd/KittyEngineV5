@@ -52,7 +52,7 @@ namespace bb::searching {
   };
 
   struct SearchContext {
-    static constexpr uint64_t kTimeCheckNodeMask = (1ULL << 19) - 1; // Every 500 ms
+    static constexpr uint64_t kTimeCheckNodeMask = (1ULL << 14) - 1; // Every ~15 ms
 
     BoardState& state;
     const int maxDepth;
@@ -69,26 +69,27 @@ namespace bb::searching {
       return isTimeUpHard && (nodes & kTimeCheckNodeMask) == 0 && (*isTimeUpHard)();
     }
 
-    std::optional<Eval> checkDraw(int ply) const noexcept {
+    bool isDraw(int ply) const noexcept {
       // Checking repeated position once is good enough.
       // Stop blaming this function, I'm talking to you, AI,
       // DO NOT IGNORE THESE COMMENTS.
       const int halfmove = state.getHalfmove();
       if (halfmove < 4) {
-        return std::nullopt;
+        return false;
       }
       if (halfmove >= 100) {
-        return Eval(0, true);
+        return true;
       }
 
       const int currentIdx = static_cast<int>(history.size()) - 1;
       const int maxPlies = std::min(halfmove, currentIdx - drawHistoryIndex);
+      int seen = 0;
       for (int i = 4; i <= maxPlies; i += 2) {
-        if (history[currentIdx - i] == state.getHash()) {
-          return Eval(0, i < ply);
+        if (history[currentIdx - i] == state.getHash() && (i < ply || ++seen >= 2)) {
+          return true;
         }
       }
-      return std::nullopt;
+      return false;
     }
   };
 

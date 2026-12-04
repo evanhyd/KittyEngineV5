@@ -135,7 +135,7 @@
     <ClInclude Include="aspiration_window.h">
       <Filter>Cores\Searching Policies</Filter>
     </ClInclude>
-    <ClInclude Include="search_types.h">
+    <ClInclude Include="negamax_search_state.h">
       <Filter>Cores\Searching Policies</Filter>
     </ClInclude>
   </ItemGroup>
