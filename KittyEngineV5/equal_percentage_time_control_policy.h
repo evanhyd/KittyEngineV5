@@ -1,18 +1,26 @@
 #pragma once
 #include "time_control_policy.h"
-#include <cstdint>
+#include <algorithm>
 #include <chrono>
 
 namespace bb::time_control {
   class EqualPercentageTimeControlPolicy {
     const float percentage_;
     bool isTimeControlSet_ = false;
-    std::array<std::chrono::milliseconds, kSideSize> searchingTime{};
+    std::array<std::chrono::milliseconds, kSideSize> searchingTime_{};
     std::chrono::high_resolution_clock::time_point start_{};
     std::chrono::high_resolution_clock::time_point lastSearchStart_{};
 
+    std::chrono::milliseconds computeBudget(std::chrono::milliseconds time, std::chrono::milliseconds inc, std::optional<int> movesToGo) const noexcept {
+      using namespace std::chrono;
+      static constexpr milliseconds kMoveOverhead = 100ms;
+      const auto safeTime = (time > 0ms) ? std::max(0ms, time - kMoveOverhead) : inc;
+      const auto base = movesToGo ? (safeTime / std::max(1, *movesToGo)) : duration_cast<milliseconds>(safeTime * percentage_);
+      return std::min(safeTime, base + inc);
+    }
+
   public:
-    explicit EqualPercentageTimeControlPolicy(float percentage) noexcept 
+    explicit EqualPercentageTimeControlPolicy(float percentage) noexcept
       : percentage_(percentage) {
     }
 
@@ -26,10 +34,10 @@ namespace bb::time_control {
 
         // Calculate the allowed thinking time.
         if (timeControl->moveTime) {
-          searchingTime.fill(*timeControl->moveTime);
+          searchingTime_.fill(*timeControl->moveTime);
         } else {
-          searchingTime[White] = std::max(duration_cast<milliseconds>(timeControl->wtime.value_or(0ms) * percentage_), timeControl->winc.value_or(0ms));
-          searchingTime[Black] = std::max(duration_cast<milliseconds>(timeControl->btime.value_or(0ms) * percentage_), timeControl->binc.value_or(0ms));
+          searchingTime_[White] = computeBudget(timeControl->wtime.value_or(0ms), timeControl->winc.value_or(0ms), timeControl->movesToGo);
+          searchingTime_[Black] = computeBudget(timeControl->btime.value_or(0ms), timeControl->binc.value_or(0ms), timeControl->movesToGo);
         }
       }
     }
@@ -40,8 +48,7 @@ namespace bb::time_control {
       }
 
       const auto now = std::chrono::high_resolution_clock::now();
-      const auto usedTime = now - start_;
-      const auto remainingTime = searchingTime[side] - usedTime;
+      const auto remainingTime = searchingTime_[side] - (now - start_);
       const auto lastUsedTime = now - lastSearchStart_;
 
       // Not enough time for higher depth, stop searching.
@@ -59,7 +66,7 @@ namespace bb::time_control {
       if (!isTimeControlSet_) {
         return false;
       }
-      return (std::chrono::high_resolution_clock::now() - start_) >= searchingTime[side];
+      return (std::chrono::high_resolution_clock::now() - start_) >= searchingTime_[side];
     }
   };
 
