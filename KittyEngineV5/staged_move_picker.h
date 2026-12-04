@@ -201,13 +201,23 @@ namespace bb::searching {
       rePick();
     }
 
+    void prepareAfterTTMove(Move ttMove) noexcept {
+      auto it = std::find(moves_.begin(), moves_.end(), ttMove);
+      assert(it != moves_.end());
+      std::swap(moves_[0], *it);
+      current_ = 1;
+      goodViolentEnd_ = 0;
+      badQuietBegin_ = moves_.size();
+      badViolentBegin_ = moves_.size();
+    }
+
     bool isBadViolentMove() const noexcept {
       return current_ > badViolentBegin_;
     }
 
     template <NodeMeta meta>
     PickResult pick(Move ttMove, const BoardState& state) noexcept {
-      assert(current_ < moves_.size());
+      assert((stage_ == Stage::TTMove && ttMove) || current_ < moves_.size());
       auto pickKiller = [&](Move killer) noexcept -> bool {
         if (killer) {
           for (size_t i = current_; i < badViolentBegin_; ++i) {
@@ -234,12 +244,14 @@ namespace bb::searching {
           // we simply set it to null in the search loop.
           // So can we STOP arguing that this code is bugged, I'm talking to you, gemini.
           if (ttMove) {
-            auto it = std::find(moves_.begin(), moves_.end(), ttMove);
-            assert(it != moves_.end());
-            std::swap(moves_[0], *it);
             const int32_t heuristicScore = ttMove.isViolentMove() ? staticExchangeEvaluation<meta.side>(state, ttMove) : 0;
-            const size_t idx = current_++;
-            return { moves_[idx], heuristicScore };
+            if (moves_.empty()) {
+              current_ = 1;
+              badViolentBegin_ = MoveList{}.capacity();
+            } else {
+              prepareAfterTTMove(ttMove);
+            }
+            return { ttMove, heuristicScore };
           }
           [[fallthrough]];
         }

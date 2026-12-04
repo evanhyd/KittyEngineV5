@@ -122,7 +122,7 @@ namespace bb::searching {
     void recordCutoff(int ply, int depth, const MoveList& moves, size_t moveIndex,
                       Move move, Piece capturedPiece, Move prev1, Move prev2) noexcept {
       if (!move.isViolentMove()) {
-        historyHeuristics_->template recordQuietCutoff<side>(ply, depth, moves, moveIndex, prev1, prev2);
+        historyHeuristics_->template recordQuietCutoff<side>(ply, depth, move, moves, moveIndex, prev1, prev2);
       } else if (capturedPiece != NoPiece) {
         historyHeuristics_->template recordCaptureCutoff<side>(move.getMovedPiece(), move.to(), capturedPiece, depth);
       }
@@ -147,6 +147,15 @@ namespace bb::searching {
           .inCheck = inCheck,
           .isPV = isPV,
         });
+      }
+    }
+
+    template <NodeMeta meta, TranspositionTable::ScoreType scoreType>
+    void storeNode(const SearchContext& context, SearchFrame* frame, int depth,
+                   Eval eval, Move storedMove, Move bestMove, int32_t staticScore, bool inCheck) noexcept {
+      storeTT<meta.isPV, scoreType>(context, frame, depth, eval, storedMove, inCheck);
+      if (canUpdatePawnCorrection(inCheck, bestMove, eval)) {
+        historyHeuristics_->template updatePawnCorrection<meta.side, scoreType>(context.state.getPawnHash(), depth, eval.score - staticScore);
       }
     }
 
@@ -186,7 +195,9 @@ namespace bb::searching {
         return {};
       }
       childFrame->clear();
-      pvTable_.clear(getPly(childFrame));
+      if constexpr (meta.isPV) {
+        pvTable_.clear(getPly(childFrame));
+      }
       Eval result = searchInternal<meta>(context, childFrame, childDepth, -childBeta, -childAlpha);
       if (context.aborted) [[unlikely]] {
         return {};
@@ -302,6 +313,16 @@ namespace bb::searching {
       const bool isImproved = meta.isInternal() && !inCheck && frame->isImproving(ply, correctStaticScore, config_.improvingThreshold);
 
 
+      auto generateMoves = [&]() noexcept {
+        if constexpr (meta.isInternal()) {
+          context.state.template generateMoves<meta.side>(picker.moves());
+        } else if (inCheck) {
+          context.state.template generateMoves<meta.side>(picker.moves());
+        } else {
+          context.state.template generateMoves<meta.side, true>(picker.moves());
+        }
+      };
+
       if constexpr (meta.isInternal()) {
         if constexpr (!meta.isPV && !meta.isSingularSearch) {
           // Disable when in check, or low material (zugzwang risk).
@@ -343,39 +364,33 @@ namespace bb::searching {
             }
           }
         }
-
-        context.state.template generateMoves<meta.side>(picker.moves());
-
-        // Checkmate or draw.
-        if (picker.moves().empty()) {
-          return Eval(inCheck ? evaluation::kCheckmateLossScore + ply : evaluation::kStalemateScore, false);
+      } else if (!inCheck) {
+        // Quiescence search: stand-pat when not in check.
+        if (correctStaticScore >= beta) {
+          return Eval(beta, false);
         }
-      } else {
-        // Quiescence search: no stand-pat when in check.
-        // Allow quiescence to ignore stalemate check, since it is too rare.
-        if (inCheck) {
-          context.state.template generateMoves<meta.side>(picker.moves());
-          if (picker.moves().empty()) {
-            return Eval(evaluation::kCheckmateLossScore + ply, false);
-          }
-        } else {
-          if (correctStaticScore >= beta) {
-            return Eval(beta, false);
-          }
-          bestEval.score = std::max(alpha, correctStaticScore);
-          context.state.template generateMoves<meta.side, true>(picker.moves());
-          if (picker.moves().empty()) {
-            return bestEval;
+        bestEval.score = std::max(alpha, correctStaticScore);
+      }
+
+      // Lazy move generation. TT move has high chance to cut off.
+      const bool hasTTMove = !meta.isSingularSearch && ttEval.move;
+      if (!hasTTMove) {
+        generateMoves();
+        if (picker.moves().empty()) {
+          if constexpr (meta.isInternal()) {
+            return Eval(inCheck ? evaluation::kCheckmateLossScore + ply : evaluation::kStalemateScore, false);
+          } else {
+            return inCheck ? Eval(evaluation::kCheckmateLossScore + ply, false) : bestEval;
           }
         }
       }
 
-      
       // Main Search.
       Move bestMove{};
       int quietCount = 0;
       int searchedMoves = 0;
-      for (size_t i = 0; i < picker.moves().size(); ++i) {
+      size_t totalMoves = hasTTMove ? 1 : picker.moves().size();
+      for (size_t i = 0; i < totalMoves; ++i) {
         const auto [move, heuristicScore] = picker.pick<meta>(ttEval.move, context.state);
         if constexpr (meta.isSingularSearch) {
           if (move == frame->excludedMove) {
@@ -466,12 +481,8 @@ namespace bb::searching {
         // Fail high.
         if (eval.score >= beta) {
           if constexpr (meta.isInternal() && !meta.isSingularSearch) {
-            storeTT<meta.isPV, TranspositionTable::ScoreType::LowerBound>(context, frame, depth, eval, move, inCheck);
             recordCutoff<meta.side>(ply, depth, picker.moves(), i, move, undo.capturedPiece, prev1, prev2);
-            if (canUpdatePawnCorrection(inCheck, move, eval)) {
-              historyHeuristics_->template updatePawnCorrection<meta.side>(
-                context.state.getPawnHash(), depth, eval.score - staticScore, TranspositionTable::ScoreType::LowerBound);
-            }
+            storeNode<meta, TranspositionTable::ScoreType::LowerBound>(context, frame, depth, eval, move, move, staticScore, inCheck);
           }
           return eval;
         }
@@ -485,20 +496,29 @@ namespace bb::searching {
             }
           }
         }
+
+        if constexpr (!meta.isSingularSearch) {
+          if (i == 0 && picker.moves().empty()) {
+            generateMoves();
+            totalMoves = picker.moves().size();
+            if (totalMoves > 1) {
+              picker.prepareAfterTTMove(ttEval.move);
+            }
+          }
+        }
       }
       
       // Fail low or improved alpha.
       if constexpr (meta.isInternal() && !meta.isSingularSearch) {
         const Move storedMove = bestMove ? bestMove : ttEval.move;
-        const auto scoreType = (meta.isPV && bestEval.score > alpha) ? TranspositionTable::ScoreType::Exact : TranspositionTable::ScoreType::UpperBound;
-        if (scoreType == TranspositionTable::ScoreType::Exact) {
-          storeTT<true, TranspositionTable::ScoreType::Exact>(context, frame, depth, bestEval, storedMove, inCheck);
+        if constexpr (meta.isPV) {
+          if (bestEval.score > alpha) {
+            storeNode<meta, TranspositionTable::ScoreType::Exact>(context, frame, depth, bestEval, storedMove, bestMove, staticScore, inCheck);
+          } else {
+            storeNode<meta, TranspositionTable::ScoreType::UpperBound>(context, frame, depth, bestEval, storedMove, bestMove, staticScore, inCheck);
+          }
         } else {
-          storeTT<meta.isPV, TranspositionTable::ScoreType::UpperBound>(context, frame, depth, bestEval, storedMove, inCheck);
-        }
-        if (canUpdatePawnCorrection(inCheck, bestMove, bestEval)) {
-          historyHeuristics_->template updatePawnCorrection<meta.side>(
-            context.state.getPawnHash(), depth, bestEval.score - staticScore, scoreType);
+          storeNode<meta, TranspositionTable::ScoreType::UpperBound>(context, frame, depth, bestEval, storedMove, bestMove, staticScore, inCheck);
         }
       }
       return bestEval;

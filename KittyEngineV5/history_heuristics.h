@@ -109,8 +109,7 @@ namespace bb::searching {
     }
 
     template <Side side>
-    void recordQuietCutoff(int ply, int depth, const MoveList& moves, size_t index, Move prev1 = {}, Move prev2 = {}) noexcept {
-      const Move move = moves[index];
+    void recordQuietCutoff(int ply, int depth, Move move, const MoveList& moves, size_t index, Move prev1 = {}, Move prev2 = {}) noexcept {
       recordKiller(ply, move);
       const int32_t reward = depth * depth;
       updateQuietHistories<side>(move, reward, prev1, prev2);
@@ -153,13 +152,17 @@ namespace bb::searching {
              (kCorrectionScale * kCorrectionWeightScale);
     }
 
-    template <Side side>
-    void updatePawnCorrection(ZobristHash::Hash pawnHash, int depth, int32_t error, TranspositionTable::ScoreType scoreType) noexcept {
+    template <Side side, TranspositionTable::ScoreType scoreType>
+    void updatePawnCorrection(ZobristHash::Hash pawnHash, int depth, int32_t error) noexcept {
       int16_t& entry = pawnCorrection_[side][pawnHash % kCorrectionTableSize];
-      const int32_t rawEntry = entry / kCorrectionScale;
-      if ((scoreType == TranspositionTable::ScoreType::LowerBound && error <= rawEntry) ||
-          (scoreType == TranspositionTable::ScoreType::UpperBound && error >= rawEntry)) {
-        return;
+      if constexpr (scoreType == TranspositionTable::ScoreType::LowerBound) {
+        if (error <= entry / kCorrectionScale) {
+          return;
+        }
+      } else if constexpr (scoreType == TranspositionTable::ScoreType::UpperBound) {
+        if (error >= entry / kCorrectionScale) {
+          return;
+        }
       }
       const int32_t clampedError = std::clamp(error, -kMaxCorrectionError, kMaxCorrectionError);
       const int32_t weight = std::min(kMaxCorrectionUpdateWeight, depth * depth + 2 * depth + 1);
