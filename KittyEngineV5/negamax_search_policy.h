@@ -8,7 +8,7 @@
 #include "history_heuristics.h"
 #include "negamax_search_config.h"
 #include "aspiration_window.h"
-#include "search_types.h"
+#include "negamax_search_state.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -277,8 +277,8 @@ namespace bb::searching {
       assert(!meta.isSingularSearch || depth > 0);
       if constexpr (!meta.isSingularSearch) {
         if constexpr (meta.isInternal()) {
-          if (auto drawEval = context.checkDraw(ply)) {
-            return *drawEval;
+          if (context.isDraw(ply)) {
+            return Eval(0, true);
           }
           if (depth <= 0) {
             --context.nodes;

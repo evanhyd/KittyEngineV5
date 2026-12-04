@@ -13,7 +13,7 @@ namespace bb::time_control {
 
     std::chrono::milliseconds computeBudget(std::chrono::milliseconds time, std::chrono::milliseconds inc, std::optional<int> movesToGo) const noexcept {
       using namespace std::chrono;
-      static constexpr milliseconds kMoveOverhead = 100ms;
+      static constexpr milliseconds kMoveOverhead = 3ms;
       const auto safeTime = (time > 0ms) ? std::max(0ms, time - kMoveOverhead) : inc;
       const auto base = movesToGo ? (safeTime / std::max(1, *movesToGo)) : duration_cast<milliseconds>(safeTime * percentage_);
       return std::min(safeTime, base + inc);
