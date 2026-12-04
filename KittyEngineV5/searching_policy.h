@@ -37,8 +37,8 @@ namespace bb {
 
     template <typename SearchPolicy>
     concept SearchingPolicy = requires(SearchPolicy policy, BoardState& state, const SearchParam& param) {
-      { policy.search<White>(state, param) } -> std::same_as<SearchResult>;
-      { policy.search<Black>(state, param) } -> std::same_as<SearchResult>;
+      { policy.template search<White>(state, param) } -> std::same_as<SearchResult>;
+      { policy.template search<Black>(state, param) } -> std::same_as<SearchResult>;
       { policy.reset() } -> std::same_as<void>;
       { policy.resetTurn() } -> std::same_as<void>;
     };

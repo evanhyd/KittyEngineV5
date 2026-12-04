@@ -1072,6 +1072,9 @@ null_move_pruning:
 
 internal_iterative_deepening:
   depth: 4
+
+history_heuristics:
+  pawn_correction_weight: 0.75
 )";
 
   std::istringstream is{std::string(customYaml)};
@@ -1087,6 +1090,7 @@ internal_iterative_deepening:
   EXPECT_EQ(config.nullMoveEvalDivisor, 250);
   EXPECT_EQ(config.nullMoveMaxEvalBonus, 3);
   EXPECT_EQ(config.internalIterativeDeepeningDepth, 4);
+  EXPECT_DOUBLE_EQ(config.pawnCorrectionWeight, 0.75);
 
   std::ostringstream os1;
   config.serialize(os1);
@@ -1294,20 +1298,6 @@ TEST(InSearchTimeCheck, AbortReturnPathPreservesBoardAndHistoryState) {
   EXPECT_GT(normalResult.nodes, 0u);
 }
 
-TEST(InternalIterativeDeepening, ConfigControlsIidActivationDepth) {
-  searching::NegamaxSearchConfig config = testing_support::makeTestSearchConfig();
-  EXPECT_EQ(config.internalIterativeDeepeningDepth, 4);
-
-  // Verify configurable to other depths via YAML without hardcoded fallback
-  constexpr std::string_view testYaml = R"(
-internal_iterative_deepening:
-  depth: 6
-)";
-  std::istringstream stream{std::string(testYaml)};
-  config.deserialize(stream);
-  EXPECT_EQ(config.internalIterativeDeepeningDepth, 6);
-}
-
 TEST(InternalIterativeDeepening, ReducesSearchTreeWhenNoTTMovePresent) {
   BoardState state{fen::kStartPosition};
   searching::PositionHistory history;
@@ -1383,42 +1373,36 @@ TEST(ZobristPawnHash, IncrementalMatchesFreshPositionAcrossAllMoveTypes) {
 }
 
 TEST(PawnCorrectionHistory, ConvergesClampsAndRespectsSide) {
-  searching::HistoryHeuristics hh{800, 1200, 500, 400, 0.001, 0.0, 1.0};
+  using ScoreType = TranspositionTable::ScoreType;
+  searching::NegamaxSearchConfig config = testing_support::makeTestSearchConfig();
+  config.pawnCorrectionWeight = 1.0;
+  searching::HistoryHeuristics hh{config};
   const ZobristHash::Hash pawnKey = 0x123456789ABCDEF0ULL;
 
   EXPECT_EQ(hh.getPawnCorrection<White>(pawnKey), 0);
   EXPECT_EQ(hh.getPawnCorrection<Black>(pawnKey), 0);
 
   for (int i = 0; i < 200; ++i) {
-    hh.updatePawnCorrection<White>(pawnKey, 8, 120);
+    hh.updatePawnCorrection<White>(pawnKey, 8, 120, ScoreType::Exact);
   }
-  EXPECT_NEAR(hh.getPawnCorrection<White>(pawnKey), 120, 1);
+  const int32_t converged = hh.getPawnCorrection<White>(pawnKey);
+  EXPECT_NEAR(converged, 120, 1);
   EXPECT_EQ(hh.getPawnCorrection<Black>(pawnKey), 0);
+
+  // Lower bound below current entry must not pull down; upper bound above must not pull up.
+  for (int i = 0; i < 50; ++i) {
+    hh.updatePawnCorrection<White>(pawnKey, 8, 20, ScoreType::LowerBound);
+    hh.updatePawnCorrection<White>(pawnKey, 8, 200, ScoreType::UpperBound);
+  }
+  EXPECT_EQ(hh.getPawnCorrection<White>(pawnKey), converged);
 
   // Extreme error clamps to [-256, 256].
   for (int i = 0; i < 200; ++i) {
-    hh.updatePawnCorrection<Black>(pawnKey, 12, -1000);
+    hh.updatePawnCorrection<Black>(pawnKey, 12, -1000, ScoreType::Exact);
   }
   EXPECT_EQ(hh.getPawnCorrection<Black>(pawnKey), -256);
 
   hh.clear();
   EXPECT_EQ(hh.getPawnCorrection<White>(pawnKey), 0);
   EXPECT_EQ(hh.getPawnCorrection<Black>(pawnKey), 0);
-}
-
-TEST(PawnCorrectionHistory, ConfigSerializesAndDeserializesWeight) {
-  searching::NegamaxSearchConfig config = testing_support::makeTestSearchConfig();
-  EXPECT_DOUBLE_EQ(config.pawnCorrectionWeight, 0.5);
-
-  constexpr std::string_view yaml = R"(
-history_heuristics:
-  pawn_correction_weight: 0.75
-)";
-  std::istringstream is{std::string(yaml)};
-  config.deserialize(is);
-  EXPECT_DOUBLE_EQ(config.pawnCorrectionWeight, 0.75);
-
-  std::ostringstream os;
-  config.serialize(os);
-  EXPECT_NE(os.str().find("pawn_correction_weight: 0.75"), std::string::npos);
 }

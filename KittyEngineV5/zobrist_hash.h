@@ -2,7 +2,6 @@
 #include "bitboard.h"
 #include <array>
 #include <cstdint>
-#include <algorithm>
 
 namespace bb {
 
@@ -23,11 +22,6 @@ namespace bb {
 
     constexpr Hash pawnHash() const noexcept {
       return pawnHash_;
-    }
-
-    constexpr void reset() noexcept {
-      hash_ = 0;
-      pawnHash_ = 0;
     }
 
     constexpr void markPiece(Side side, Piece piece, Square square) noexcept {

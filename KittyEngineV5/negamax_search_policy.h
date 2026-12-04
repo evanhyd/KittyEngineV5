@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -28,7 +29,7 @@ namespace bb::searching {
     PVTable pvTable_{};
     std::array<std::array<uint8_t, MoveList{}.capacity()>, kMaxDepthHardCutoff + 1> lateMoveReductions_{};
     TranspositionTable ttTable_;
-    HistoryHeuristics historyHeuristics_;
+    std::unique_ptr<HistoryHeuristics> historyHeuristics_;
     MoveList rootMoves_;
     int drawHistoryIndex_ = 0;
 
@@ -66,9 +67,7 @@ namespace bb::searching {
         return false;
       }
       const int lmpThreshold = (config_.lateMovePruningMultiplier * depth * depth + config_.lateMovePruningBase) * (isImproved ? 2 : 1);
-      return quietCount >= lmpThreshold &&
-             !isCheckmateScore(bestScore) &&
-             !historyHeuristics_.isKillerMove(ply, move);
+      return quietCount >= lmpThreshold && !isCheckmateScore(bestScore) && !historyHeuristics_->isKillerMove(ply, move);
     }
 
     bool canApplyFutilityPruning(int depth, int ply, int32_t staticScore, int32_t bestScore, bool isImproved, Move move) const noexcept {
@@ -76,8 +75,7 @@ namespace bb::searching {
         return false;
       }
       const int32_t margin = config_.futilityMultiplier * depth + config_.futilityBase + (isImproved ? config_.futilityImprovingBonus : 0);
-      return staticScore + margin <= bestScore &&
-             !historyHeuristics_.isKillerMove(ply, move);
+      return staticScore + margin <= bestScore && !historyHeuristics_->isKillerMove(ply, move);
     }
 
     bool canApplySeePruning(int depth, Move move, int32_t heuristicScore) const noexcept {
@@ -106,26 +104,16 @@ namespace bb::searching {
     bool canApplyLateMoveReduction(int depth, int ply, bool inCheck, bool isViolent, bool isBadViolent, Move move) const noexcept {
       return depth >= config_.lateMoveReductionDepth &&
              !inCheck &&
-             (isBadViolent || (!isViolent && !historyHeuristics_.isKillerMove(ply, move)));
+             (isBadViolent || (!isViolent && !historyHeuristics_->isKillerMove(ply, move)));
     }
 
     template <Side side>
     int32_t computeCorrectStaticScore(int32_t staticScore, ZobristHash::Hash pawnHash) const noexcept {
-      return clampToNonMateScore(staticScore + historyHeuristics_.template getPawnCorrection<side>(pawnHash));
+      return clampToNonMateScore(staticScore + historyHeuristics_->template getPawnCorrection<side>(pawnHash));
     }
 
-    static bool canUpdatePawnCorrection(bool inCheck, Move bestMove, int32_t score,
-                                        int32_t correctStaticScore, TranspositionTable::ScoreType scoreType) noexcept {
-      if (inCheck || isCheckmateScore(score) || (bestMove && bestMove.isViolentMove())) {
-        return false;
-      }
-      if (scoreType == TranspositionTable::ScoreType::LowerBound) {
-        return score > correctStaticScore;
-      }
-      if (scoreType == TranspositionTable::ScoreType::UpperBound) {
-        return score < correctStaticScore;
-      }
-      return true;
+    static bool canUpdatePawnCorrection(bool inCheck, Move bestMove, Eval eval) noexcept {
+      return !inCheck && !eval.isUnreliable && !isCheckmateScore(eval.score) && !(bestMove && bestMove.isViolentMove());
     }
 
 
@@ -134,9 +122,9 @@ namespace bb::searching {
     void recordCutoff(int ply, int depth, const MoveList& moves, size_t moveIndex,
                       Move move, Piece capturedPiece, Move prev1, Move prev2) noexcept {
       if (!move.isViolentMove()) {
-        historyHeuristics_.template recordQuietCutoff<side>(ply, depth, moves, moveIndex, prev1, prev2);
+        historyHeuristics_->template recordQuietCutoff<side>(ply, depth, moves, moveIndex, prev1, prev2);
       } else if (capturedPiece != NoPiece) {
-        historyHeuristics_.template recordCaptureCutoff<side>(move.getMovedPiece(), move.to(), capturedPiece, depth);
+        historyHeuristics_->template recordCaptureCutoff<side>(move.getMovedPiece(), move.to(), capturedPiece, depth);
       }
     }
 
@@ -157,7 +145,6 @@ namespace bb::searching {
           .scoreType = scoreType,
           .hasStaticScore = frame->staticScore.has_value(),
           .inCheck = inCheck,
-          .hasInCheck = true,
           .isPV = isPV,
         });
       }
@@ -175,9 +162,7 @@ namespace bb::searching {
       if (ttEntry->hasStaticScore) {
         frame->staticScore = ttEntry->staticScore;
       }
-      if (ttEntry->hasInCheck) {
-        frame->inCheck = ttEntry->inCheck;
-      }
+      frame->inCheck = ttEntry->inCheck;
 
       const int ply = getPly(frame);
       const int32_t score = denormalizeScore(ttEntry->score, ply);
@@ -231,7 +216,7 @@ namespace bb::searching {
         if (isBadViolent) {
           ++reduction;
         } else if (!isViolent) {
-          reduction += historyHeuristics_.getHistoryReduction(heuristicScore);
+          reduction += historyHeuristics_->getHistoryReduction(heuristicScore);
         }
         if constexpr (!isRoot) {
           reduction += (isImproved ? -1 : 1);
@@ -308,7 +293,7 @@ namespace bb::searching {
       Eval bestEval(alpha, false);
       const Move prev1 = frame->getPrevMove(ply, 1);
       const Move prev2 = frame->getPrevMove(ply, 2);
-      StagedMovePicker picker(ply, prev1, prev2, historyHeuristics_);
+      StagedMovePicker picker(ply, prev1, prev2, *historyHeuristics_);
       const bool inCheck = frame->template isInCheck<meta.side>(context.state);
       const int32_t staticScore = !inCheck ? frame->getStaticScore(context.state, evalPolicy_) : 0;
       const int32_t correctStaticScore = !inCheck
@@ -483,8 +468,9 @@ namespace bb::searching {
           if constexpr (meta.isInternal() && !meta.isSingularSearch) {
             storeTT<meta.isPV, TranspositionTable::ScoreType::LowerBound>(context, frame, depth, eval, move, inCheck);
             recordCutoff<meta.side>(ply, depth, picker.moves(), i, move, undo.capturedPiece, prev1, prev2);
-            if (canUpdatePawnCorrection(inCheck, move, eval.score, correctStaticScore, TranspositionTable::ScoreType::LowerBound)) {
-              historyHeuristics_.template updatePawnCorrection<meta.side>(context.state.getPawnHash(), depth, eval.score - staticScore);
+            if (canUpdatePawnCorrection(inCheck, move, eval)) {
+              historyHeuristics_->template updatePawnCorrection<meta.side>(
+                context.state.getPawnHash(), depth, eval.score - staticScore, TranspositionTable::ScoreType::LowerBound);
             }
           }
           return eval;
@@ -510,8 +496,9 @@ namespace bb::searching {
         } else {
           storeTT<meta.isPV, TranspositionTable::ScoreType::UpperBound>(context, frame, depth, bestEval, storedMove, inCheck);
         }
-        if (canUpdatePawnCorrection(inCheck, bestMove, bestEval.score, correctStaticScore, scoreType)) {
-          historyHeuristics_.template updatePawnCorrection<meta.side>(context.state.getPawnHash(), depth, bestEval.score - staticScore);
+        if (canUpdatePawnCorrection(inCheck, bestMove, bestEval)) {
+          historyHeuristics_->template updatePawnCorrection<meta.side>(
+            context.state.getPawnHash(), depth, bestEval.score - staticScore, scoreType);
         }
       }
       return bestEval;
@@ -523,13 +510,7 @@ namespace bb::searching {
         config_(searchConfig),
         aspirationWindow_(aspirationWindow),
         ttTable_(tranpositionTableSize),
-        historyHeuristics_(searchConfig.maxQuietHistory,
-                 searchConfig.maxRefutationHistory,
-                 searchConfig.maxFollowupHistory,
-                 searchConfig.maxCaptureHistory,
-                 searchConfig.lateMoveReductionHistoryK,
-                 searchConfig.lateMoveReductionHistoryB,
-                 searchConfig.pawnCorrectionWeight) {
+        historyHeuristics_(std::make_unique<HistoryHeuristics>(searchConfig)) {
       for (int depth = std::max(0, config_.lateMoveReductionDepth); depth < lateMoveReductions_.size(); ++depth) {
         const double lnDepth = std::log(double(depth));
         for (int i = 1; i < lateMoveReductions_[depth].size(); ++i) {
@@ -541,7 +522,7 @@ namespace bb::searching {
     void reset() {
       evalPolicy_.reset();
       ttTable_.clear();
-      historyHeuristics_.clear();
+      historyHeuristics_->clear();
       rootMoves_.clear();
       drawHistoryIndex_ = 0;
     }
@@ -559,7 +540,7 @@ namespace bb::searching {
       // Lazy move generation.
       if (rootMoves_.empty()) {
         state.template generateMoves<side>(rootMoves_);
-        historyHeuristics_.clearKillers();
+        historyHeuristics_->clearKillers();
         ttTable_.age();
         drawHistoryIndex_ = std::max(0, static_cast<int>(param.history.size()) - 1 - state.getHalfmove());
         
@@ -609,7 +590,7 @@ namespace bb::searching {
       const int32_t ttScore = (ttEval.type != TTProbeResult::Type::None ? ttEval.score : 0);
       AspirationWindow window(context.maxDepth, ttScore, aspirationWindow_, config_.aspirationWindowDivisor);
 
-      StagedMovePicker movePicker(0, {}, {}, historyHeuristics_);
+      StagedMovePicker movePicker(0, {}, {}, *historyHeuristics_);
       movePicker.moves() = rootMoves_;
 
       // Search for the best move.
