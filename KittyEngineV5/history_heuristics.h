@@ -1,11 +1,14 @@
 #pragma once
 #include "bitboard.h"
 #include "move.h"
+#include "negamax_search_config.h"
 #include "searching_policy.h"
+#include "transposition_table.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace bb::searching {
   class HistoryHeuristics {
@@ -14,8 +17,11 @@ namespace bb::searching {
     static constexpr size_t kCorrectionTableSize = 16384; // 2^14
     static constexpr int32_t kCorrectionScale = 64;       // 1/64 cp fixed-point
     static constexpr int32_t kCorrectionWeightScale = 256;
-    static constexpr int32_t kMaxCorrection = 256 * kCorrectionScale; // +/- 256 cp
-    static constexpr int32_t kMaxCorrectionError = 512;               // clamp single-node error to +/- 512 cp
+    static constexpr int32_t kCorrectionUpdateScale = 1024;
+    static constexpr int32_t kMaxCorrectionUpdateWeight = 128;
+    static constexpr int32_t kMaxCorrectionCp = 256;
+    static constexpr int32_t kMaxCorrection = kMaxCorrectionCp * kCorrectionScale;
+    static constexpr int32_t kMaxCorrectionError = 512; // clamp single-node error to +/- 512 cp
 
     using PieceToHistory = std::array<std::array<int16_t, kSquareSize>, kPieceSize>;
     using ContinuationHistory = std::array<std::array<PieceToHistory, kSquareSize>, kPieceSize>;
@@ -28,10 +34,10 @@ namespace bb::searching {
     int32_t pawnCorrectionWeightInt_;
 
     std::array<std::array<Move, kMaxKillers>, kMaxDepthHardCutoff + 1> killerMoves_{};
-    std::array<std::array<std::array<int16_t, kSquareSize>, kSquareSize>, 2> quietHistory_{};
-    std::array<ContinuationHistory, 2> refutation_{}; // 1-ply continuation history by Side
-    std::array<ContinuationHistory, 2> followup_{};   // 2-ply continuation history by Side
-    std::array<std::array<std::array<std::array<int16_t, kPieceSize>, kSquareSize>, kPieceSize>, 2> captureHistory_{};
+    std::array<std::array<std::array<int16_t, kSquareSize>, kSquareSize>, kSideSize> quietHistory_{};
+    std::array<ContinuationHistory, kSideSize> refutation_{}; // 1-ply continuation history by Side
+    std::array<ContinuationHistory, kSideSize> followup_{};   // 2-ply continuation history by Side
+    std::array<std::array<std::array<std::array<int16_t, kPieceSize>, kSquareSize>, kPieceSize>, kSideSize> captureHistory_{};
     std::array<std::array<int16_t, kCorrectionTableSize>, kSideSize> pawnCorrection_{};
     std::array<int8_t, 2 * kMaxHistoryScore + 1> lateMoveHistoryAdjustments_{};
 
@@ -63,32 +69,26 @@ namespace bb::searching {
     }
 
   public:
-    explicit HistoryHeuristics(int32_t maxQuietHistory,
-                               int32_t maxRefutationHistory,
-                               int32_t maxFollowupHistory,
-                               int32_t maxCaptureHistory,
-                               double lateMoveReductionHistoryK,
-                               double lateMoveReductionHistoryB,
-                               double pawnCorrectionWeight) noexcept
-      : maxQuietHistory_(maxQuietHistory),
-        maxRefutationHistory_(maxRefutationHistory),
-        maxFollowupHistory_(maxFollowupHistory),
-        maxCaptureHistory_(maxCaptureHistory),
-        maxQuietScore_(maxQuietHistory + maxRefutationHistory + maxFollowupHistory),
-        pawnCorrectionWeightInt_(static_cast<int32_t>(std::lround(pawnCorrectionWeight * kCorrectionWeightScale))) {
+    explicit HistoryHeuristics(const NegamaxSearchConfig& config) noexcept
+      : maxQuietHistory_(config.maxQuietHistory),
+        maxRefutationHistory_(config.maxRefutationHistory),
+        maxFollowupHistory_(config.maxFollowupHistory),
+        maxCaptureHistory_(config.maxCaptureHistory),
+        maxQuietScore_(config.maxQuietHistory + config.maxRefutationHistory + config.maxFollowupHistory),
+        pawnCorrectionWeightInt_(static_cast<int32_t>(std::lround(config.pawnCorrectionWeight * kCorrectionWeightScale))) {
       for (int32_t score = -kMaxHistoryScore; score <= kMaxHistoryScore; ++score) {
-        const int historyAdjustment = std::max(0, static_cast<int>(std::round(-lateMoveReductionHistoryK * score + lateMoveReductionHistoryB)));
+        const int historyAdjustment = std::max(0, static_cast<int>(std::round(-config.lateMoveReductionHistoryK * score + config.lateMoveReductionHistoryB)));
         lateMoveHistoryAdjustments_[static_cast<size_t>(score + kMaxHistoryScore)] = static_cast<int8_t>(historyAdjustment);
       }
     }
 
     void clear() noexcept {
       killerMoves_ = {};
-      quietHistory_ = {};
-      refutation_ = {};
-      followup_ = {};
-      captureHistory_ = {};
-      pawnCorrection_ = {};
+      std::memset(quietHistory_.data(), 0, sizeof(quietHistory_));
+      std::memset(refutation_.data(), 0, sizeof(refutation_));
+      std::memset(followup_.data(), 0, sizeof(followup_));
+      std::memset(captureHistory_.data(), 0, sizeof(captureHistory_));
+      std::memset(pawnCorrection_.data(), 0, sizeof(pawnCorrection_));
     }
 
     void clearKillers() noexcept {
@@ -149,16 +149,21 @@ namespace bb::searching {
 
     template <Side side>
     int32_t getPawnCorrection(ZobristHash::Hash pawnHash) const noexcept {
-      return (static_cast<int32_t>(pawnCorrection_[side][pawnHash % kCorrectionTableSize]) * pawnCorrectionWeightInt_) /
+      return (pawnCorrection_[side][pawnHash % kCorrectionTableSize] * pawnCorrectionWeightInt_) /
              (kCorrectionScale * kCorrectionWeightScale);
     }
 
     template <Side side>
-    void updatePawnCorrection(ZobristHash::Hash pawnHash, int depth, int32_t error) noexcept {
+    void updatePawnCorrection(ZobristHash::Hash pawnHash, int depth, int32_t error, TranspositionTable::ScoreType scoreType) noexcept {
       int16_t& entry = pawnCorrection_[side][pawnHash % kCorrectionTableSize];
+      const int32_t rawEntry = entry / kCorrectionScale;
+      if ((scoreType == TranspositionTable::ScoreType::LowerBound && error <= rawEntry) ||
+          (scoreType == TranspositionTable::ScoreType::UpperBound && error >= rawEntry)) {
+        return;
+      }
       const int32_t clampedError = std::clamp(error, -kMaxCorrectionError, kMaxCorrectionError);
-      const int32_t weight = std::min(16, depth + 1);
-      const int32_t delta = (clampedError * kCorrectionScale - entry) * weight / kCorrectionWeightScale;
+      const int32_t weight = std::min(kMaxCorrectionUpdateWeight, depth * depth + 2 * depth + 1);
+      const int32_t delta = (clampedError * kCorrectionScale - entry) * weight / kCorrectionUpdateScale;
       entry = static_cast<int16_t>(std::clamp(entry + delta, -kMaxCorrection, kMaxCorrection));
     }
   };

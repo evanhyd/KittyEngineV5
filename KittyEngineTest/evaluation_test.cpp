@@ -821,7 +821,6 @@ TEST(TranspositionTable, PVEntriesAreProtectedFromNonPVEviction) {
     .scoreType = bb::TranspositionTable::ScoreType::Exact,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = true,
   });
 
@@ -841,7 +840,6 @@ TEST(TranspositionTable, PVEntriesAreProtectedFromNonPVEviction) {
     .scoreType = bb::TranspositionTable::ScoreType::LowerBound,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
 
@@ -860,7 +858,6 @@ TEST(TranspositionTable, PVEntriesAreProtectedFromNonPVEviction) {
     .scoreType = bb::TranspositionTable::ScoreType::LowerBound,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
   EXPECT_NE(table.get(key1), nullptr);
@@ -878,7 +875,6 @@ TEST(TranspositionTable, PVEntriesAreProtectedFromNonPVEviction) {
     .scoreType = bb::TranspositionTable::ScoreType::LowerBound,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
   EXPECT_NE(table.get(key1), nullptr);
@@ -896,7 +892,6 @@ TEST(TranspositionTable, PVEntriesAreProtectedFromNonPVEviction) {
     .scoreType = bb::TranspositionTable::ScoreType::LowerBound,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
   EXPECT_NE(table.get(key1), nullptr);
@@ -915,7 +910,6 @@ TEST(TranspositionTable, PVEntriesAreProtectedFromNonPVEviction) {
     .scoreType = bb::TranspositionTable::ScoreType::LowerBound,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
 
@@ -945,7 +939,6 @@ TEST(TranspositionTable, BucketAlignmentAndExactSingleStorage) {
     .scoreType = bb::TranspositionTable::ScoreType::Exact,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
 
@@ -960,7 +953,6 @@ TEST(TranspositionTable, BucketAlignmentAndExactSingleStorage) {
     .scoreType = bb::TranspositionTable::ScoreType::Exact,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
 
@@ -989,7 +981,6 @@ TEST(TranspositionTable, SameKeyPreservesPVMoveAndStatusAgainstNonPVBounds) {
     .scoreType = bb::TranspositionTable::ScoreType::Exact,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = true,
   });
 
@@ -1004,7 +995,6 @@ TEST(TranspositionTable, SameKeyPreservesPVMoveAndStatusAgainstNonPVBounds) {
     .scoreType = bb::TranspositionTable::ScoreType::LowerBound,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
 
@@ -1017,14 +1007,7 @@ TEST(TranspositionTable, SameKeyPreservesPVMoveAndStatusAgainstNonPVBounds) {
 
 namespace {
   searching::HistoryHeuristics makeTestHistory() {
-    const searching::NegamaxSearchConfig config = testing_support::makeTestSearchConfig();
-    return searching::HistoryHeuristics(config.maxQuietHistory,
-                                        config.maxRefutationHistory,
-                                        config.maxFollowupHistory,
-                                        config.maxCaptureHistory,
-                                        config.lateMoveReductionHistoryK,
-                                        config.lateMoveReductionHistoryB,
-                                        config.pawnCorrectionWeight);
+    return searching::HistoryHeuristics(testing_support::makeTestSearchConfig());
   }
 }
 
@@ -1050,7 +1033,6 @@ TEST(TranspositionTable, DepthComparisonReplacementRejectsShallowerCollisions) {
     .scoreType = bb::TranspositionTable::ScoreType::LowerBound,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
 
@@ -1064,7 +1046,6 @@ TEST(TranspositionTable, DepthComparisonReplacementRejectsShallowerCollisions) {
     .scoreType = bb::TranspositionTable::ScoreType::LowerBound,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
 
@@ -1081,7 +1062,6 @@ TEST(TranspositionTable, DepthComparisonReplacementRejectsShallowerCollisions) {
     .scoreType = bb::TranspositionTable::ScoreType::LowerBound,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
 
@@ -1099,7 +1079,6 @@ TEST(TranspositionTable, DepthComparisonReplacementRejectsShallowerCollisions) {
     .scoreType = bb::TranspositionTable::ScoreType::LowerBound,
     .hasStaticScore = true,
     .inCheck = false,
-    .hasInCheck = true,
     .isPV = false,
   });
 
@@ -1377,91 +1356,6 @@ TEST(StagedMovePicker, RePickRestoresStageAndPointersWithoutLosingMoves) {
     }
     EXPECT_EQ(count, 1) << "Move not found or duplicated after rePick: " << notation::moveToString(orig);
   }
-}
-
-TEST(SearchBenchmark, DISABLED_CompareLmrAndHistoryConfigs) {
-  struct BenchmarkConfig {
-    std::string name;
-    bb::searching::NegamaxSearchConfig config;
-  };
-
-  const std::vector<BenchmarkConfig> configs = {
-    {"Baseline (Fut=100/d3, SEE=-100/d3)", bb::searching::NegamaxSearchConfig{}}
-  };
-
-  struct PositionSpec {
-    std::string name;
-    std::string_view fen;
-    int depth;
-  };
-
-  const std::vector<PositionSpec> positions = {
-    {"Startpos20", fen::kStartPosition, 20},
-    {"Kiwipete16", fen::kKiwipete, 16},
-    {"RookEndgame20", fen::kRookEndgame, 20}
-  };
-
-  std::cout << "\n==================================== PRUNING TUNING SCREENING BENCHMARK ====================================\n";
-  std::cout << std::format("{:<45} | {:<10} | {:<10} | {:<10} | {:<12} | {:<8}\n",
-                           "Configuration", "Start16", "Kiwi13", "Endgame16", "TotalNodes", "Rel %");
-  std::cout << "--------------------------------------------------------------------------------------------------------------\n" << std::flush;
-
-  uint64_t baselineTotalNodes = 0;
-
-  for (size_t configIndex = 0; configIndex < configs.size(); ++configIndex) {
-    const auto& [name, config] = configs[configIndex];
-    std::cout << "\nRunning: " << name << " ...\n" << std::flush;
-    uint64_t configTotalNodes = 0;
-    std::vector<uint64_t> posNodes;
-    std::vector<std::string> bestMoves;
-    std::vector<int32_t> posScores;
-    std::vector<double> elapsedTimesMs;
-
-    for (const auto& pos : positions) {
-      bb::Board board{
-        bb::searching::NegamaxSearchPolicy{
-          bb::evaluation::NNUEEvaluationPolicy{testWeightsPath()},
-          config,
-          60,
-          1u << 22
-        },
-        bb::time_control::EqualPercentageTimeControlPolicy{0.05f}
-      };
-
-      board.setPosition(pos.fen);
-      const auto start = std::chrono::high_resolution_clock::now();
-      bb::searching::SearchResult result{};
-      board.search(pos.depth, std::nullopt, [&](const bb::searching::SearchResult& r) { result = r; });
-      const auto end = std::chrono::high_resolution_clock::now();
-      const double ms = std::chrono::duration<double, std::milli>(end - start).count();
-
-      posNodes.push_back(result.nodes);
-      configTotalNodes += result.nodes;
-      bestMoves.push_back(result.move ? notation::moveToString(result.move) : "none");
-      posScores.push_back(result.score);
-      elapsedTimesMs.push_back(ms);
-      std::cout << "  -> " << pos.name << ": " << result.nodes << " nodes, "
-                << (result.move ? notation::moveToString(result.move) : "none")
-                << " (" << (result.score >= 0 ? "+" : "") << result.score << "), "
-                << (ms / 1000.0) << "s\n" << std::flush;
-    }
-
-    if (configIndex == 0) {
-      baselineTotalNodes = configTotalNodes;
-    }
-
-    const double relPercent = baselineTotalNodes > 0
-      ? (100.0 * static_cast<double>(configTotalNodes) / static_cast<double>(baselineTotalNodes))
-      : 100.0;
-
-    std::cout << std::format("{:<45} | {:<10} | {:<10} | {:<10} | {:<12} | {:>6.2f}%\n",
-                             name, posNodes[0], posNodes[1], posNodes[2], configTotalNodes, relPercent);
-    std::cout << std::format("   summary: [Start16: {} ({:+d}, {:.1f}s), Kiwi13: {} ({:+d}, {:.1f}s), End16: {} ({:+d}, {:.1f}s)]\n",
-                             bestMoves[0], posScores[0], elapsedTimesMs[0] / 1000.0,
-                             bestMoves[1], posScores[1], elapsedTimesMs[1] / 1000.0,
-                             bestMoves[2], posScores[2], elapsedTimesMs[2] / 1000.0) << std::flush;
-  }
-  std::cout << "==============================================================================================================\n\n" << std::flush;
 }
 
 TEST(AspirationWindow, ExpandsOnCheckmateFailHighAndFailLow) {

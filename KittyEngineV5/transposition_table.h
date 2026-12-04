@@ -34,9 +34,8 @@ namespace bb {
       ScoreType scoreType = ScoreType::None;  // 1 byte  (24)
       bool hasStaticScore = false;            // 1 byte  (25)
       bool inCheck = false;                   // 1 byte  (26)
-      bool hasInCheck = false;                // 1 byte  (27)
-      bool isPV = false;                      // 1 byte  (28)
-      // 3 bytes padding (29..31)
+      bool isPV = false;                      // 1 byte  (27)
+      // 4 bytes padding (28..31)
 
       [[nodiscard]] constexpr bool isExact() const noexcept {
         return scoreType == ScoreType::Exact;
@@ -100,10 +99,7 @@ namespace bb {
         slot.staticScore = entry.staticScore;
         slot.hasStaticScore = true;
       }
-      if (entry.hasInCheck) {
-        slot.inCheck = entry.inCheck;
-        slot.hasInCheck = true;
-      }
+      slot.inCheck = entry.inCheck;
       slot.isPV |= entry.isPV;
       slot.age = currentAge_;
     }
