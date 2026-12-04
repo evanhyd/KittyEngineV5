@@ -1383,7 +1383,7 @@ TEST(PawnCorrectionHistory, ConvergesClampsAndRespectsSide) {
   EXPECT_EQ(hh.getPawnCorrection<Black>(pawnKey), 0);
 
   for (int i = 0; i < 200; ++i) {
-    hh.updatePawnCorrection<White>(pawnKey, 8, 120, ScoreType::Exact);
+    hh.updatePawnCorrection<White, ScoreType::Exact>(pawnKey, 8, 120);
   }
   const int32_t converged = hh.getPawnCorrection<White>(pawnKey);
   EXPECT_NEAR(converged, 120, 1);
@@ -1391,14 +1391,14 @@ TEST(PawnCorrectionHistory, ConvergesClampsAndRespectsSide) {
 
   // Lower bound below current entry must not pull down; upper bound above must not pull up.
   for (int i = 0; i < 50; ++i) {
-    hh.updatePawnCorrection<White>(pawnKey, 8, 20, ScoreType::LowerBound);
-    hh.updatePawnCorrection<White>(pawnKey, 8, 200, ScoreType::UpperBound);
+    hh.updatePawnCorrection<White, ScoreType::LowerBound>(pawnKey, 8, 20);
+    hh.updatePawnCorrection<White, ScoreType::UpperBound>(pawnKey, 8, 200);
   }
   EXPECT_EQ(hh.getPawnCorrection<White>(pawnKey), converged);
 
   // Extreme error clamps to [-256, 256].
   for (int i = 0; i < 200; ++i) {
-    hh.updatePawnCorrection<Black>(pawnKey, 12, -1000, ScoreType::Exact);
+    hh.updatePawnCorrection<Black, ScoreType::Exact>(pawnKey, 12, -1000);
   }
   EXPECT_EQ(hh.getPawnCorrection<Black>(pawnKey), -256);
 
