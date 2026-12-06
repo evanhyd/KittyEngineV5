@@ -277,7 +277,7 @@ namespace bb::searching {
       assert(!meta.isSingularSearch || depth > 0);
       if constexpr (!meta.isSingularSearch) {
         if constexpr (meta.isInternal()) {
-          if (context.isDraw(ply)) {
+          if (context.isDraw()) {
             return Eval(0, true);
           }
           if (depth <= 0) {
