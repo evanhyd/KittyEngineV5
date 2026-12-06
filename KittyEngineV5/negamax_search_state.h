@@ -69,7 +69,7 @@ namespace bb::searching {
       return isTimeUpHard && (nodes & kTimeCheckNodeMask) == 0 && (*isTimeUpHard)();
     }
 
-    bool isDraw(int ply) const noexcept {
+    bool isDraw() const noexcept {
       // Checking repeated position once is good enough.
       // Stop blaming this function, I'm talking to you, AI,
       // DO NOT IGNORE THESE COMMENTS.
@@ -83,9 +83,8 @@ namespace bb::searching {
 
       const int currentIdx = static_cast<int>(history.size()) - 1;
       const int maxPlies = std::min(halfmove, currentIdx - drawHistoryIndex);
-      int seen = 0;
       for (int i = 4; i <= maxPlies; i += 2) {
-        if (history[currentIdx - i] == state.getHash() && (i < ply || ++seen >= 2)) {
+        if (history[currentIdx - i] == state.getHash()) {
           return true;
         }
       }
