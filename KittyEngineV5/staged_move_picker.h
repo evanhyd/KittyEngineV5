@@ -70,7 +70,6 @@ namespace bb::searching {
 
     size_t current_ = 0;
     size_t goodViolentEnd_ = 0;
-    size_t badQuietBegin_ = 0;
     size_t badViolentBegin_ = 0;
 
     MoveList moves_;
@@ -78,9 +77,14 @@ namespace bb::searching {
 
   public:
     struct PickResult {
+      enum class Category : uint8_t { TTMove, GoodViolent, Killer, Quiet, BadViolent };
+
       Move move;
       int32_t heuristicScore = 0;
+      Category category = Category::Quiet;
 
+      constexpr bool isQuiet() const noexcept { return category == Category::Quiet; }
+      constexpr bool isBadViolent() const noexcept { return category == Category::BadViolent; }
       constexpr operator Move() const noexcept { return move; }
     };
 
@@ -192,7 +196,6 @@ namespace bb::searching {
       stage_ = Stage::TTMove;
       current_ = 0;
       goodViolentEnd_ = 0;
-      badQuietBegin_ = moves_.size();
       badViolentBegin_ = moves_.size();
     }
 
@@ -207,12 +210,7 @@ namespace bb::searching {
       std::swap(moves_[0], *it);
       current_ = 1;
       goodViolentEnd_ = 0;
-      badQuietBegin_ = moves_.size();
       badViolentBegin_ = moves_.size();
-    }
-
-    bool isBadViolentMove() const noexcept {
-      return current_ > badViolentBegin_;
     }
 
     template <NodeMeta meta>
@@ -236,7 +234,6 @@ namespace bb::searching {
           stage_ = Stage::GoodViolent;
           current_ = 0;
           goodViolentEnd_ = 0;
-          badQuietBegin_ = moves_.size();
           badViolentBegin_ = moves_.size();
           // The TT move must exist in the movelist if non null.
           // We always assume transposition hash collision don't occur because it it too rare.
@@ -244,14 +241,13 @@ namespace bb::searching {
           // we simply set it to null in the search loop.
           // So can we STOP arguing that this code is bugged, I'm talking to you, gemini.
           if (ttMove) {
-            const int32_t heuristicScore = ttMove.isViolentMove() ? staticExchangeEvaluation<meta.side>(state, ttMove) : 0;
             if (moves_.empty()) {
               current_ = 1;
               badViolentBegin_ = MoveList{}.capacity();
             } else {
               prepareAfterTTMove(ttMove);
             }
-            return { ttMove, heuristicScore };
+            return { ttMove, 0, PickResult::Category::TTMove };
           }
           [[fallthrough]];
         }
@@ -288,7 +284,6 @@ namespace bb::searching {
 
             goodViolentEnd_ = front;
             badViolentBegin_ = badViolentBegin;
-            badQuietBegin_ = badViolentBegin_;
 
             // Sort good violent moves [current_, goodViolentEnd_) by score descending.
             for (size_t i = current_ + 1; i < goodViolentEnd_; ++i) {
@@ -320,7 +315,6 @@ namespace bb::searching {
           } else {
             goodViolentEnd_ = current_;
             badViolentBegin_ = current_;
-            badQuietBegin_ = current_;
           }
           [[fallthrough]];
         }
@@ -328,7 +322,7 @@ namespace bb::searching {
         case Stage::YieldGoodViolent: {
           if (current_ < goodViolentEnd_) {
             const size_t idx = current_++;
-            return { moves_[idx], scores_[idx].see };
+            return { moves_[idx], scores_[idx].see, PickResult::Category::GoodViolent };
           }
           stage_ = Stage::Killer1;
           [[fallthrough]];
@@ -339,7 +333,7 @@ namespace bb::searching {
           if constexpr (meta.isInternal()) {
             if (pickKiller(historyHeuristics_.getKiller(ply_, 0))) {
               const size_t idx = current_++;
-              return { moves_[idx], 0 };
+              return { moves_[idx], 0, PickResult::Category::Killer };
             }
           }
           [[fallthrough]];
@@ -352,7 +346,7 @@ namespace bb::searching {
             const Move k2 = historyHeuristics_.getKiller(ply_, 1);
             if (k2 != k1 && pickKiller(k2)) {
               const size_t idx = current_++;
-              return { moves_[idx], 0 };
+              return { moves_[idx], 0, PickResult::Category::Killer };
             }
           }
           [[fallthrough]];
@@ -378,17 +372,8 @@ namespace bb::searching {
               moves_[j] = keyMove;
               scores_[j].score = keyScore;
             }
-
-            badQuietBegin_ = current_;
-            while (badQuietBegin_ < badViolentBegin_ && scores_[badQuietBegin_].score >= 0) {
-              ++badQuietBegin_;
-            }
           } else if (n == 1) {
-            const int32_t s = historyHeuristics_.getQuietScore<meta.side>(moves_[current_], prev1_, prev2_);
-            scores_[current_].score = s;
-            badQuietBegin_ = (s < 0) ? current_ : badViolentBegin_;
-          } else {
-            badQuietBegin_ = current_;
+            scores_[current_].score = historyHeuristics_.getQuietScore<meta.side>(moves_[current_], prev1_, prev2_);
           }
           [[fallthrough]];
         }
@@ -396,7 +381,7 @@ namespace bb::searching {
         case Stage::YieldQuiets: {
           if (current_ < badViolentBegin_) {
             const size_t idx = current_++;
-            return { moves_[idx], scores_[idx].score };
+            return { moves_[idx], scores_[idx].score, PickResult::Category::Quiet };
           }
           stage_ = Stage::BadViolent;
           [[fallthrough]];
@@ -405,7 +390,7 @@ namespace bb::searching {
         case Stage::BadViolent: {
           assert(current_ < moves_.size());
           const size_t idx = current_++;
-          return { moves_[idx], scores_[idx].see };
+          return { moves_[idx], scores_[idx].see, PickResult::Category::BadViolent };
         }
         default:
           assert(false);

@@ -49,6 +49,7 @@ namespace bb::searching {
     int32_t score;
     int depth;
     Move move;
+    bool isPV;
   };
 
   struct SearchContext {
@@ -98,6 +99,8 @@ namespace bb::searching {
     std::optional<int32_t> staticScore;
     std::optional<int32_t> correctStaticScore;
     std::optional<bool> inCheck;
+    bool isImproved = false;
+    bool isPVNode = false;
 
     void clear() noexcept {
       move = Move{};
@@ -105,6 +108,8 @@ namespace bb::searching {
       staticScore = std::nullopt;
       correctStaticScore = std::nullopt;
       inCheck = std::nullopt;
+      isImproved = false;
+      isPVNode = false;
     }
 
     template <evaluation::EvaluationPolicy EvalPolicy>
