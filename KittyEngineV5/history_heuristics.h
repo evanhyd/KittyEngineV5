@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 namespace bb::searching {
   class HistoryHeuristics {
@@ -76,9 +77,10 @@ namespace bb::searching {
         maxCaptureHistory_(config.maxCaptureHistory),
         maxQuietScore_(config.maxQuietHistory + config.maxRefutationHistory + config.maxFollowupHistory),
         pawnCorrectionWeightInt_(static_cast<int32_t>(std::lround(config.pawnCorrectionWeight * kCorrectionWeightScale))) {
-      for (int32_t score = -kMaxHistoryScore; score <= kMaxHistoryScore; ++score) {
-        const int historyAdjustment = std::max(0, static_cast<int>(std::round(-config.lateMoveReductionHistoryK * score + config.lateMoveReductionHistoryB)));
-        lateMoveHistoryAdjustments_[static_cast<size_t>(score + kMaxHistoryScore)] = static_cast<int8_t>(historyAdjustment);
+      for (int score = -kMaxHistoryScore; score <= kMaxHistoryScore; ++score) {
+        const double raw = std::round(-config.lateMoveReductionHistoryK * score + config.lateMoveReductionHistoryB);
+        lateMoveHistoryAdjustments_[score + kMaxHistoryScore] =
+            static_cast<int8_t>(std::clamp<double>(raw, std::numeric_limits<int8_t>::min(), std::numeric_limits<int8_t>::max()));
       }
     }
 
@@ -93,10 +95,6 @@ namespace bb::searching {
 
     void clearKillers() noexcept {
       killerMoves_ = {};
-    }
-
-    bool isKillerMove(int ply, Move move) const noexcept {
-      return killerMoves_[ply][0] == move || killerMoves_[ply][1] == move;
     }
 
     Move getKiller(int ply, size_t index) const noexcept {

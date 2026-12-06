@@ -1164,7 +1164,7 @@ TEST(StagedMovePicker, PreservesMoveCountAndIntegrityAcrossStages) {
 
   MoveList pickedMoves;
   for (size_t i = 0; i < originalMoves.size(); ++i) {
-    const auto [m, heuristicScore] = picker.pick<kMeta>(Move{}, state);
+    const auto [m, heuristicScore, category] = picker.pick<kMeta>(Move{}, state);
     ASSERT_TRUE(static_cast<bool>(m));
     pickedMoves.push(m);
   }
@@ -1198,11 +1198,10 @@ TEST(StagedMovePicker, YieldsTTMoveFirstWithCorrectSEE) {
   }
   ASSERT_TRUE(static_cast<bool>(ttMove));
 
-  const int32_t expectedSee = searching::StagedMovePicker::staticExchangeEvaluation<White>(state, ttMove);
-
-  const auto [m, heuristicScore] = picker.pick<kMeta>(ttMove, state);
-  EXPECT_EQ(m, ttMove);
-  EXPECT_EQ(heuristicScore, expectedSee);
+  const auto picked = picker.pick<kMeta>(ttMove, state);
+  EXPECT_EQ(picked.move, ttMove);
+  EXPECT_EQ(picked.category, searching::StagedMovePicker::PickResult::Category::TTMove);
+  EXPECT_EQ(picked.heuristicScore, 0);
 }
 
 TEST(StagedMovePicker, CachesExactSEEForViolentMoves) {
@@ -1216,7 +1215,7 @@ TEST(StagedMovePicker, CachesExactSEEForViolentMoves) {
   const size_t totalMoves = picker.moves().size();
 
   for (size_t i = 0; i < totalMoves; ++i) {
-    const auto [m, heuristicScore] = picker.pick<kMeta>(Move{}, state);
+    const auto [m, heuristicScore, category] = picker.pick<kMeta>(Move{}, state);
     if (m.isViolentMove()) {
       const int32_t directSee = searching::StagedMovePicker::staticExchangeEvaluation<White>(state, m);
       EXPECT_EQ(heuristicScore, directSee);
@@ -1249,7 +1248,7 @@ TEST(StagedMovePicker, StrictStageOrderMaintained) {
 
     int lastStage = 0; // 1: GoodViolent, 2: Quiet/Killer, 3: BadViolent
     for (size_t i = 0; i < totalMoves; ++i) {
-      const auto [m, heuristicScore] = picker.pick<kMeta>(Move{}, state);
+      const auto [m, heuristicScore, category] = picker.pick<kMeta>(Move{}, state);
       ASSERT_TRUE(static_cast<bool>(m));
 
       int stage = 0;
@@ -1265,9 +1264,9 @@ TEST(StagedMovePicker, StrictStageOrderMaintained) {
       }
 
       if (stage == 3) {
-        EXPECT_TRUE(picker.isBadViolentMove()) << "Bad violent move not reported as bad violent in FEN: " << fenStr;
+        EXPECT_EQ(category, searching::StagedMovePicker::PickResult::Category::BadViolent) << "Bad violent move not reported as bad violent in FEN: " << fenStr;
       } else {
-        EXPECT_FALSE(picker.isBadViolentMove()) << "Non-bad-violent move reported as bad violent in FEN: " << fenStr;
+        EXPECT_NE(category, searching::StagedMovePicker::PickResult::Category::BadViolent) << "Non-bad-violent move reported as bad violent in FEN: " << fenStr;
       }
 
       EXPECT_LE(lastStage, stage) << "Stage ordering inverted: stage " << stage << " after stage " << lastStage << " in FEN: " << fenStr;
@@ -1312,12 +1311,12 @@ TEST(StagedMovePicker, BadViolentAtEndOfListIsNotClassifiedAsQuiet) {
   // First pick must be the quiet move (since there are no good violent moves)
   const auto pick1 = picker.pick<kMeta>(Move{}, state);
   EXPECT_EQ(pick1.move, *quietMove);
-  EXPECT_FALSE(picker.isBadViolentMove());
+  EXPECT_FALSE(pick1.isBadViolent());
 
   // Second pick must be the bad capture!
   const auto pick2 = picker.pick<kMeta>(Move{}, state);
   EXPECT_EQ(pick2.move, *badCapture);
-  EXPECT_TRUE(picker.isBadViolentMove()) << "BUG CONFIRMED: Bad capture at end was NOT flagged as bad violent move!";
+  EXPECT_TRUE(pick2.isBadViolent()) << "BUG CONFIRMED: Bad capture at end was NOT flagged as bad violent move!";
   EXPECT_EQ(pick2.heuristicScore, searching::StagedMovePicker::staticExchangeEvaluation<White>(state, *badCapture))
     << "BUG CONFIRMED: Bad capture at end did NOT receive cached SEE!";
 }
@@ -1335,7 +1334,7 @@ TEST(StagedMovePicker, RePickRestoresStageAndPointersWithoutLosingMoves) {
 
   MoveList firstPass;
   for (size_t i = 0; i < totalMoves; ++i) {
-    const auto [m, heuristicScore] = picker.pick<kMeta>(Move{}, state);
+    const auto [m, heuristicScore, category] = picker.pick<kMeta>(Move{}, state);
     firstPass.push(m);
   }
   EXPECT_EQ(firstPass.size(), totalMoves);
@@ -1345,7 +1344,7 @@ TEST(StagedMovePicker, RePickRestoresStageAndPointersWithoutLosingMoves) {
 
   MoveList secondPass;
   for (size_t i = 0; i < totalMoves; ++i) {
-    const auto [m, heuristicScore] = picker.pick<kMeta>(Move{}, state);
+    const auto [m, heuristicScore, category] = picker.pick<kMeta>(Move{}, state);
     secondPass.push(m);
   }
   EXPECT_EQ(secondPass.size(), totalMoves);
