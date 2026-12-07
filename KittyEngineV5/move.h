@@ -93,12 +93,12 @@ namespace bb {
 
   // MOVE UNDO //
   struct MoveUndo {
-    Piece capturedPiece;
-    Square enpassant;
-    CastlePermission castlePermission;
-    int halfmove;
-    int fullmove;
     ZobristHash::Hash hash;
     ZobristHash::Hash pawnHash;
+    Piece capturedPiece;
+    Square enpassant;
+    int halfmove;
+    int fullmove;
+    CastlePermission castlePermission;
   };
 }
