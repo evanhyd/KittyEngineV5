@@ -61,16 +61,14 @@ namespace bb::searching {
       return kGoodCapturePriority + see + capScore;
     }
 
-    int ply_;
-    Move prev1_;
-    Move prev2_;
     const HistoryHeuristics& historyHeuristics_;
-
-    Stage stage_ = Stage::TTMove;
-
     size_t current_ = 0;
     size_t goodViolentEnd_ = 0;
     size_t badViolentBegin_ = 0;
+    int ply_;
+    Move prev1_;
+    Move prev2_;
+    Stage stage_ = Stage::TTMove;
 
     MoveList moves_;
     ScoreEntry scores_[MoveList{}.capacity()];
@@ -185,8 +183,8 @@ namespace bb::searching {
       return gains.front() - reply;
     }
 
-    explicit StagedMovePicker(int ply, Move prev1, Move prev2, const HistoryHeuristics& history) noexcept
-      : ply_(ply), prev1_(prev1), prev2_(prev2), historyHeuristics_(history) {}
+    explicit StagedMovePicker(int ply, Move prev1, Move prev2, const HistoryHeuristics& historyHeuristics) noexcept
+      : historyHeuristics_(historyHeuristics), ply_(ply), prev1_(prev1), prev2_(prev2) {}
 
     MoveList& moves() noexcept { return moves_; }
 

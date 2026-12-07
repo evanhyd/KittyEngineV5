@@ -107,12 +107,12 @@ namespace bb::searching {
     }
 
     template <Side side>
-    void recordQuietCutoff(int ply, int depth, Move move, const MoveList& moves, size_t index, Move prev1 = {}, Move prev2 = {}) noexcept {
+    void recordQuietCutoff(int ply, int depth, Move move, const MoveList& moves, size_t moveIndex, Move prev1 = {}, Move prev2 = {}) noexcept {
       recordKiller(ply, move);
       const int32_t reward = depth * depth;
       updateQuietHistories<side>(move, reward, prev1, prev2);
 
-      for (size_t i = 0; i < index; ++i) {
+      for (size_t i = 0; i < moveIndex; ++i) {
         if (!moves[i].isViolentMove()) {
           updateQuietHistories<side>(moves[i], -reward, prev1, prev2);
         }

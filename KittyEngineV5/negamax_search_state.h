@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 
@@ -42,13 +43,13 @@ namespace bb::searching {
     bool isUnreliable;
   };
 
-  struct TTProbeResult {
+  struct TTInfo {
     enum class Type : uint8_t { None, Staled, Cutoff };
-    Type type;
-    TranspositionTable::ScoreType scoreType;
     int32_t score;
     int depth;
     Move move;
+    Type type;
+    TranspositionTable::ScoreType scoreType;
     bool isPV;
   };
 
@@ -56,15 +57,15 @@ namespace bb::searching {
     static constexpr uint64_t kTimeCheckNodeMask = (1ULL << 14) - 1; // Every ~15 ms
 
     BoardState& state;
-    const int maxDepth;
     PositionHistory& history;
-    int drawHistoryIndex;
+    const std::function<bool()>* isTimeUpHard;
     uint64_t nodes;
     uint64_t probes;
     uint64_t hits;
+    const int maxDepth;
+    int drawHistoryIndex;
     int plyReached;
     bool aborted;
-    const std::function<bool()>* isTimeUpHard;
 
     bool mustAbort() const noexcept {
       return isTimeUpHard && (nodes & kTimeCheckNodeMask) == 0 && (*isTimeUpHard)();
@@ -94,10 +95,12 @@ namespace bb::searching {
   };
 
   struct SearchFrame {
+    static constexpr int32_t kScoreNone = std::numeric_limits<int32_t>::min();
+
     Move move{};
     Move excludedMove{};
-    std::optional<int32_t> staticScore;
-    std::optional<int32_t> correctStaticScore;
+    int32_t staticScore = kScoreNone;
+    int32_t correctStaticScore = kScoreNone;
     std::optional<bool> inCheck;
     bool isImproved = false;
     bool isPVNode = false;
@@ -105,27 +108,35 @@ namespace bb::searching {
     void clear() noexcept {
       move = Move{};
       excludedMove = Move{};
-      staticScore = std::nullopt;
-      correctStaticScore = std::nullopt;
+      staticScore = kScoreNone;
+      correctStaticScore = kScoreNone;
       inCheck = std::nullopt;
       isImproved = false;
       isPVNode = false;
     }
 
+    bool hasStaticScore() const noexcept {
+      return staticScore != kScoreNone;
+    }
+
+    bool hasCorrectStaticScore() const noexcept {
+      return correctStaticScore != kScoreNone;
+    }
+
     template <evaluation::EvaluationPolicy EvalPolicy>
     int32_t getStaticScore(const BoardState& state, EvalPolicy& evalPolicy) noexcept {
-      if (!staticScore) {
+      if (!hasStaticScore()) {
         staticScore = evalPolicy.evaluate(state);
       }
-      return *staticScore;
+      return staticScore;
     }
 
     template <typename CorrectFn>
     int32_t getCorrectStaticScore(CorrectFn&& computeCorrect) noexcept {
-      if (!correctStaticScore) {
+      if (!hasCorrectStaticScore()) {
         correctStaticScore = computeCorrect();
       }
-      return *correctStaticScore;
+      return correctStaticScore;
     }
 
     template <Side side>
@@ -143,11 +154,11 @@ namespace bb::searching {
       return Move{};
     }
 
-    bool isImproving(int ply, int32_t currentStaticScore, int32_t threshold) const noexcept {
-      const auto prevStatic = (ply >= 2 && (this - 2)->correctStaticScore) ? (this - 2)->correctStaticScore
-                            : (ply >= 4 && (this - 4)->correctStaticScore) ? (this - 4)->correctStaticScore
-                            : std::nullopt;
-      return prevStatic && (currentStaticScore - *prevStatic >= threshold);
+    bool isImproving(int ply, int32_t threshold) const noexcept {
+      const int32_t prevCorrectStaticScore = (ply >= 2 && (this - 2)->hasCorrectStaticScore()) ? (this - 2)->correctStaticScore
+                                           : (ply >= 4 && (this - 4)->hasCorrectStaticScore()) ? (this - 4)->correctStaticScore
+                                           : kScoreNone;
+      return prevCorrectStaticScore != kScoreNone && (correctStaticScore - prevCorrectStaticScore >= threshold);
     }
   };
 
