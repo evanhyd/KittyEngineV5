@@ -5,7 +5,7 @@
 
 namespace bb {
   BoardState::BoardState() noexcept
-    : bitboards_{}, side_{}, castlePermission_{}, enpassant_{}, halfmove_{}, fullmove_{}, zobrist_{} {
+    : bitboards_{}, zobrist_{}, enpassant_{}, side_{}, halfmove_{}, fullmove_{}, castlePermission_{} {
   }
 
   BoardState::BoardState(std::string_view fen) : BoardState() {

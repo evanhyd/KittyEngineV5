@@ -16,12 +16,12 @@ namespace bb {
   class BoardState {
   private:
     std::array<std::array<Bitboard, kPieceSize>, kSideSize> bitboards_;
+    ZobristHash zobrist_;
     Square enpassant_;
     Side side_;
-    CastlePermission castlePermission_;
     int halfmove_;
     int fullmove_;
-    ZobristHash zobrist_;
+    CastlePermission castlePermission_;
 
     template <bool isPromotion, bool isCapture = false>
     static constexpr void addPawnMove(MoveList& moves, Square srce, Square dest) noexcept {
@@ -365,13 +365,13 @@ namespace bb {
       assert(side_ == ally);
       constexpr Side enemy = getOtherSide(ally);
       MoveUndo undo{
-        .capturedPiece = NoPiece,
-        .enpassant = enpassant_,
-        .castlePermission = castlePermission_,
-        .halfmove = halfmove_,
-        .fullmove = fullmove_,
         .hash = zobrist_.hash(),
         .pawnHash = zobrist_.pawnHash(),
+        .capturedPiece = NoPiece,
+        .enpassant = enpassant_,
+        .halfmove = halfmove_,
+        .fullmove = fullmove_,
+        .castlePermission = castlePermission_,
       };
 
       if constexpr (!isNullMove) {
