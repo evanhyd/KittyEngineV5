@@ -1073,6 +1073,9 @@ null_move_pruning:
 internal_iterative_deepening:
   depth: 4
 
+singular_extension:
+  double_margin: 30
+
 history_heuristics:
   pawn_correction_weight: 0.75
 )";
@@ -1090,6 +1093,7 @@ history_heuristics:
   EXPECT_EQ(config.nullMoveEvalDivisor, 250);
   EXPECT_EQ(config.nullMoveMaxEvalBonus, 3);
   EXPECT_EQ(config.internalIterativeDeepeningDepth, 4);
+  EXPECT_EQ(config.singularExtensionDoubleMargin, 30);
   EXPECT_DOUBLE_EQ(config.pawnCorrectionWeight, 0.75);
 
   std::ostringstream os1;
