@@ -851,7 +851,7 @@ TEST(BoardReset, ClearsSearchHistoryAndPolicyButKeepsPosition) {
     &requestedDepth, &results, nullptr, &resetCalls, &historySizes},
     TestTimePolicy{kTestTimePercentage}};
 
-  board.playMove("e2e4");
+  board.playMove("g1f3");
   searching::SearchResult first{};
   board.search(1, std::nullopt, [&](const searching::SearchResult& r) { first = r; });
   ASSERT_FALSE(first.pvLine.empty());

@@ -65,6 +65,9 @@ namespace bb {
         for (const Move& move : moves) {
           if (notation::moveToString(move) == moveStr) {
             state_.makeMove<side>(move);
+            if (state_.getHalfmove() == 0) {
+              history_.clear();
+            }
             history_.push(state_.getHash());
             return;
           }

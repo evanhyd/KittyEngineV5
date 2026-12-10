@@ -12,8 +12,8 @@ namespace bb {
 
   namespace searching {
     inline constexpr int kMaxDepthHardCutoff = 64;
-    inline constexpr size_t kMaxMovePerGame = 512;
-    using PositionHistory = SmallVec<ZobristHash::Hash, kMaxMovePerGame>;
+    inline constexpr size_t kMaxHistorySize = 256;
+    using PositionHistory = SmallVec<ZobristHash::Hash, kMaxHistorySize>;
     using PVLine = SmallVec<Move, kMaxDepthHardCutoff + 1>;
 
     struct SearchParam {
