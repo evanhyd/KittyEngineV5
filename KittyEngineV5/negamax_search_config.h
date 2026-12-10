@@ -57,6 +57,7 @@ namespace bb::searching {
     static constexpr int singularExtensionDepthMargin = 3;
     int32_t singularExtensionMultiplier;
     int32_t singularExtensionBase;
+    int32_t singularExtensionDoubleMargin;
 
     // Improving Heuristic
     int32_t improvingThreshold;
@@ -108,7 +109,8 @@ namespace bb::searching {
         "singular_extension:\n"
         "  depth: {}\n"
         "  multiplier: {}\n"
-        "  base: {}\n\n"
+        "  base: {}\n"
+        "  double_margin: {}\n\n"
         "history_heuristics:\n"
         "  max_quiet_history: {}\n"
         "  max_refutation_history: {}\n"
@@ -140,6 +142,7 @@ namespace bb::searching {
         singularExtensionDepth,
         singularExtensionMultiplier,
         singularExtensionBase,
+        singularExtensionDoubleMargin,
         maxQuietHistory,
         maxRefutationHistory,
         maxFollowupHistory,
@@ -281,6 +284,8 @@ namespace bb::searching {
           parseInt(rawVal, singularExtensionMultiplier);
         } else if (matchesKey(section, rawKey, "singularextensionbase")) {
           parseInt(rawVal, singularExtensionBase);
+        } else if (matchesKey(section, rawKey, "singularextensiondoublemargin")) {
+          parseInt(rawVal, singularExtensionDoubleMargin);
         }
         // History Limits
         else if (matchesKey(section, rawKey, "historyheuristicsmaxquiethistory")) {

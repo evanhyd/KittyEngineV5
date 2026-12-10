@@ -85,20 +85,28 @@ namespace bb::searching {
     }
 
     bool canApplySingularExtension(size_t moveIndex, int depth, int ply, int maxDepth,
-                                   bool inCheck, int32_t beta, const TTInfo& ttInfo) const noexcept {
+                                   bool inCheck, const TTInfo& ttInfo) const noexcept {
       return moveIndex == 0 &&
              depth >= config_.singularExtensionDepth &&
              ttInfo.depth >= depth - config_.singularExtensionDepthMargin &&
              ttInfo.move &&
              !inCheck &&
-             ttInfo.score >= beta &&
              ttInfo.scoreType != TranspositionTable::ScoreType::UpperBound &&
              !isCheckmateScore(ttInfo.score) &&
              ply < 2 * maxDepth;
     }
 
+    template <bool isPV>
+    bool canApplyDoubleExtension(int32_t evalScore, int32_t singularBeta) const noexcept {
+      return !isPV && evalScore < singularBeta - config_.singularExtensionDoubleMargin;
+    }
+
     static bool canApplyMultiCut(int32_t singularBeta, int32_t beta) noexcept {
       return singularBeta >= beta && !isCheckmateScore(beta);
+    }
+
+    static bool canApplyNegativeExtension(int32_t ttScore, int32_t beta) noexcept {
+      return ttScore >= beta;
     }
 
     template <Side side>
@@ -421,12 +429,12 @@ namespace bb::searching {
         // Singular extension.
         int extension = (inCheck ? 1 : 0);
         if constexpr (meta.isInternal() && !meta.isSingularSearch) {
-          if (canApplySingularExtension(moveIndex, depth, ply, context.maxDepth, inCheck, beta, ttInfo)) {
+          if (canApplySingularExtension(moveIndex, depth, ply, context.maxDepth, inCheck, ttInfo)) {
             const int32_t singularBeta = std::max(evaluation::kCheckmateLossScore + 1, ttInfo.score - (config_.singularExtensionBase + depth * config_.singularExtensionMultiplier));
             const int singularDepth = std::max(1, (depth - 1) / 2);
 
             frame->excludedMove = move;
-            const Eval singularEval = searchInternal<meta.setPV(false).setCanNullMove(false).setSingularSearch(true)>(
+            const Eval eval = searchInternal<meta.setPV(false).setCanNullMove(false).setSingularSearch(true)>(
                 context, frame, singularDepth, singularBeta - 1, singularBeta);
             frame->excludedMove = Move{};
             frame->move = move;
@@ -437,10 +445,12 @@ namespace bb::searching {
               return {};
             }
 
-            if (singularEval.score < singularBeta) {
-              extension = 1;
+            if (eval.score < singularBeta) {
+              extension = canApplyDoubleExtension<meta.isPV>(eval.score, singularBeta) ? 2 : 1;
             } else if (canApplyMultiCut(singularBeta, beta)) {
               return Eval(singularBeta, false);
+            } else if (canApplyNegativeExtension(ttInfo.score, beta)) {
+              extension = -1;
             }
           }
         }
