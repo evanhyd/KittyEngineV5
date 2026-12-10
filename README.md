@@ -47,10 +47,10 @@ Options:
 ### Search (`NegamaxSearchPolicy`)
 - Principal Variation Search (PVS) with iterative deepening.
 - Aspiration windows.
-- In-check and singular extensions.
+- In-check, singular, double, and negative extensions.
 - In-place triangular PV table.
 - Repetition and 50-move draw detection.
-- In-place staged move picker.
+- In-place staged move picker with lazy move generation (tries TT move first).
 - Static Exchange Evaluation (SEE).
 - History heuristics:
   - Butterfly quiet history with gravity aging
@@ -66,11 +66,73 @@ Options:
   - Futility pruning
   - SEE pruning
   - Late move pruning (LMP)
-  - Late move reductions (LMR)
+  - Late move reductions (LMR) with history, improving, and PV/TT-PV adjustments
   - Internal iterative reduction (IIR)
   - Multi-cut pruning
   - Quiescence search
 - Runtime YAML search configuration (`--search_config`).
+
+#### Search Control Flow (`searchInternal`)
+
+```mermaid
+flowchart TD
+    Entry["Enter searchInternal()"] --> Draw{"Internal node and isDraw()?"}
+    Draw -- "Yes" --> RetDraw["Return draw (0)"]
+    Draw -- "No" --> Leaf{"Internal node and depth <= 0?"}
+    Leaf -- "Yes" --> QSearch["Drop into quiescence search"]
+    Leaf -- "No" --> TT{"probeTT() cutoff?"}
+    TT -- "Yes" --> RetTT["Return cached TT score"]
+    TT -- "No" --> IIR["Apply IIR if canApplyInternalIterativeReduction()"]
+
+    IIR --> Eval["Compute static eval, pawn-corrected eval, and isImproving()"]
+    Eval --> NodeType{"Internal or Quiescence?"}
+
+    NodeType -- "Quiescence" --> StandPat{"Not in check and stand-pat >= beta?"}
+    StandPat -- "Yes" --> RetStandPat["Return beta"]
+    StandPat -- "No" --> MoveGen
+
+    NodeType -- "Internal" --> StaticGate{"Non-PV and canApplyStaticPruning()?"}
+    StaticGate -- "No" --> MoveGen
+    StaticGate -- "Yes" --> RFP{"canApplyReverseFutilityPruning()?"}
+    RFP -- "Yes" --> RetRFP["storeTT() and return beta"]
+    RFP -- "No" --> NMP{"canApplyNullMovePruning()?"}
+    NMP -- "Yes" --> NMPSearch["Play null move and searchChild() at reduced depth"]
+    NMPSearch --> NMPCut{"Score >= beta?"}
+    NMPCut -- "Yes" --> RetNMP["storeTT() and return score"]
+    NMPCut -- "No" --> MoveGen
+    NMP -- "No" --> MoveGen
+
+    MoveGen["Try TT move first (defer generateMoves() until needed)"] --> Loop["Pick next move via StagedMovePicker"]
+
+    Loop --> FwdPrune{"Forward pruning?\ncanApplyLateMovePruning() / canApplyFutilityPruning()\ncanApplySeePruning() / bad capture in qsearch"}
+    FwdPrune -- "Pruned" --> Loop
+    FwdPrune -- "Keep" --> SingGate{"canApplySingularExtension()?"}
+
+    SingGate -- "No" --> ExtNormal["extension = +1 if in check, else 0"]
+    SingGate -- "Yes" --> SingSearch["Shallow excluded search of all other moves"]
+    SingSearch --> SingRes{"All other moves below singularBeta?"}
+    SingRes -- "Yes" --> DblExt{"canApplyDoubleExtension()?"}
+    DblExt -- "Yes" --> Ext2["extension = +2"]
+    DblExt -- "No" --> Ext1["extension = +1"]
+    SingRes -- "No" --> MultiCut{"canApplyMultiCut()?"}
+    MultiCut -- "Yes" --> RetMC["Return singularBeta"]
+    MultiCut -- "No" --> NegExt{"canApplyNegativeExtension()?"}
+    NegExt -- "Yes" --> ExtNeg["extension = -1"]
+    NegExt -- "No" --> Ext0["extension = 0"]
+
+    ExtNormal --> MakeMove
+    Ext2 --> MakeMove
+    Ext1 --> MakeMove
+    ExtNeg --> MakeMove
+    Ext0 --> MakeMove
+
+    MakeMove["makeMove() and searchPVS() (full window, LMR scout, or re-search)"] --> FailHigh{"Score >= beta?"}
+    FailHigh -- "Yes" --> Cutoff["recordCutoff(), storeNode() as LowerBound, return score"]
+    FailHigh -- "No" --> UpdateBest["Update bestEval and PV if score > bestEval"]
+    UpdateBest --> MoreMoves{"More moves?"}
+    MoreMoves -- "Yes" --> Loop
+    MoreMoves -- "No" --> Finish["storeNode() as Exact or UpperBound and return bestEval"]
+```
 
 ### Evaluation
 - **NNUE**:
