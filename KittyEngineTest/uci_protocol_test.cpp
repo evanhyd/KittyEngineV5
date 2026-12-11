@@ -4,7 +4,6 @@
 #include "negamax_search_policy.h"
 #include "notation.h"
 #include "position_fens.h"
-#include "terminal_ui.h"
 #include "test_move_callback.h"
 #include "test_search_config.h"
 #include "uci_protocol.h"
@@ -266,94 +265,69 @@ namespace {
   }
 }
 
-TEST(UciProtocol, DispatchesConstructorCallbacksWithoutBoard) {
-  std::string calls;
-  bool quit = false;
-  uci::UciProtocol protocol{
-    [&] { calls += 'u'; },
-    [&] { calls += 'r'; },
-    [&] { calls += 'n'; },
-    [](std::string_view, std::span<const std::string_view>) {},
-    [](std::span<const std::string_view>) {},
-    [&] { quit = true; }
-  };
+TEST(UciProtocol, IgnoresUnknownCommandsAndHandlesBasicCommands) {
+  std::istringstream input{" unknown command\r\nuci\n  isready \r\nucinewgame\nquit\nuci\n"};
+  std::ostringstream uciOutput;
+  std::ostringstream humanOutput;
+  UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
+  uci::UciProtocol protocol{board, input, uciOutput, humanOutput};
 
-  protocol.send(" unknown command\r");
-  protocol.send("uci");
-  protocol.send("  isready \r");
-  protocol.send("ucinewgame");
-  protocol.send("quit");
-  EXPECT_EQ(calls, "urn");
-  EXPECT_TRUE(quit);
+  protocol.run();
+  EXPECT_EQ(uciOutput.str(), "id name KittyEngineV5\nid author UnboxTheCat\nuciok\nreadyok\n");
 }
 
-TEST(UciProtocol, ParsesBothPositionFormsAndMoveLists) {
-  std::vector<std::string> positions;
-  uci::UciProtocol protocol{
-    [] {},
-    [] {},
-    [] {},
-    [&](std::string_view fen, std::span<const std::string_view> moves) {
-      std::string received{fen};
-      for (const auto move : moves) {
-        received += " " + std::string(move);
-      }
-      positions.push_back(std::move(received));
-    },
-    [](std::span<const std::string_view>) {},
-    [] {}
-  };
-  protocol.send("position startpos moves e2e4 e7e5");
-  protocol.send("position fen 7k/8/8/8/8/8/8/7K b - - 4 12 moves h8g8");
-  protocol.send("position kiwipete moves a6b7");
-  ASSERT_EQ(positions.size(), 3u);
-  EXPECT_EQ(positions[0], std::string(fen::kStartPosition) + " e2e4 e7e5");
-  EXPECT_EQ(positions[1], "7k/8/8/8/8/8/8/7K b - - 4 12 h8g8");
-  EXPECT_EQ(positions[2], std::string(fen::kKiwipete) + " a6b7");
+TEST(UciProtocol, ParsesPositionFormsAndMoveLists) {
+  std::istringstream input{
+    "position startpos moves e2e4 e7e5\n"
+    "position fen 7k/8/8/8/8/8/8/7K b - - 4 12 moves h8g8\n"
+    "position kiwipete moves e2a6\n"
+    "quit\n"};
+  std::ostringstream uciOutput;
+  std::ostringstream humanOutput;
+  UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
+  uci::UciProtocol protocol{board, input, uciOutput, humanOutput};
+
+  protocol.run();
+  EXPECT_TRUE(uciOutput.str().empty());
+  EXPECT_EQ(notation::boardToFen(board.getState()), "r3k2r/p1ppqpb1/Bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPB1PPP/R3K2R b KQkq - 0 1");
 }
 
-TEST(UciProtocol, PropagatesErrorsToItsCaller) {
-  int readyCount = 0;
-  uci::UciProtocol protocol{
-    [] {},
-    [&] { ++readyCount; },
-    [] {},
-    [](std::string_view, std::span<const std::string_view>) {},
-    [](std::span<const std::string_view>) {
-      throw std::logic_error("search is unfinished");
-    },
-    [] {}
-  };
+TEST(UciProtocol, ReportsErrorsAndContinuesSession) {
+  std::istringstream input{
+    "position fen 8/8/8/8/8/8/8/8 w - -\n"
+    "board extra\n"
+    "isready\n"
+    "quit\n"};
+  std::ostringstream uciOutput;
+  std::ostringstream humanOutput;
+  UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
+  uci::UciProtocol protocol{board, input, uciOutput, humanOutput};
 
-  EXPECT_THROW(protocol.send("position fen 8/8/8/8/8/8/8/8 w - -"), std::invalid_argument);
-  EXPECT_THROW(protocol.send("go depth 1"), std::logic_error);
-  protocol.send("isready");
-  EXPECT_EQ(readyCount, 1);
+  protocol.run();
+  EXPECT_NE(uciOutput.str().find("info string error:"), std::string::npos);
+  EXPECT_NE(uciOutput.str().find("readyok\n"), std::string::npos);
 }
 
-TEST(UciProtocol, DispatchesPerftAndRejectsInvalidDepth) {
-  std::vector<std::pair<uint32_t, bool>> requests;
-  uci::UciProtocol protocol{
-    [] {}, [] {}, [] {},
-    [](std::string_view, std::span<const std::string_view>) {},
-    [](std::span<const std::string_view>) {},
-    [] {},
-    {},
-    [&](uint32_t depth, bool detail) { requests.emplace_back(depth, detail); }
-  };
+TEST(UciProtocol, HandlesPerftValidationAndBoardCommandWithoutUi) {
+  std::istringstream input{
+    "perft\n"
+    "perft depth\n"
+    "perft 3\n"
+    "perft depth -1\n"
+    "perft depth nope\n"
+    "perft depth 4294967296\n"
+    "perft depth 1 extra\n"
+    "perft depth 1 detail extra\n"
+    "board\n"
+    "quit\n"};
+  std::ostringstream uciOutput;
+  std::ostringstream humanOutput;
+  UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
+  uci::UciProtocol protocol{board, input, uciOutput, humanOutput, false};
 
-  protocol.send("perft depth 0");
-  protocol.send("perft depth 3 detail");
-  EXPECT_EQ(requests, (std::vector<std::pair<uint32_t, bool>>{{0, false}, {3, true}}));
-  EXPECT_THROW(protocol.send("perft"), std::invalid_argument);
-  EXPECT_THROW(protocol.send("perft depth"), std::invalid_argument);
-  EXPECT_THROW(protocol.send("perft 3"), std::invalid_argument);
-  EXPECT_THROW(protocol.send("perft depth -1"), std::invalid_argument);
-  EXPECT_THROW(protocol.send("perft depth nope"), std::invalid_argument);
-  EXPECT_THROW(protocol.send("perft depth 4294967296"), std::invalid_argument);
-  EXPECT_THROW(protocol.send("perft depth 1 extra"), std::invalid_argument);
-  EXPECT_THROW(protocol.send("perft depth 1 detail extra"), std::invalid_argument);
-  EXPECT_EQ(requests.size(), 2u);
+  protocol.run();
+  EXPECT_NE(uciOutput.str().find("info string error:"), std::string::npos);
+  EXPECT_NE(humanOutput.str().find("FEN: " + std::string(fen::kStartPosition)), std::string::npos);
 }
 
 TEST(UciIntegration, KeepsHumanViewOffProtocolOutput) {
@@ -361,7 +335,7 @@ TEST(UciIntegration, KeepsHumanViewOffProtocolOutput) {
   std::ostringstream uciOutput;
   std::ostringstream humanOutput;
   UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(uciOutput.str(), "id name KittyEngineV5\nid author UnboxTheCat\nuciok\nreadyok\n");
@@ -380,7 +354,7 @@ TEST(UciIntegration, RunsFastAndDetailedPerftOnCurrentPosition) {
   std::ostringstream uciOutput;
   std::ostringstream humanOutput;
   UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   std::istringstream output{uciOutput.str()};
@@ -523,7 +497,7 @@ TEST(UciIntegration, ReportsMateInOneAndBestMoveAcrossDepths) {
   std::ostringstream humanOutput;
   UciBoard board{makeUciSearch(80, 1u << 16),
                  TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   std::istringstream output{uciOutput.str()};
@@ -551,7 +525,7 @@ TEST(UciIntegration, PassesGoDepthToSearch) {
   std::vector<searching::SearchResult> results;
   std::vector<std::vector<Move>> pvSnapshots;
   Board board{RecordingSearchPolicy{&requestedDepth, &results, &pvSnapshots}, TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(requestedDepth, 3);
@@ -596,7 +570,7 @@ TEST(UciIntegration, StopsTimedSearchAfterFirstCompletedDepthWhenBudgetIsZero) {
   int requestedDepth = 0;
   std::vector<searching::SearchResult> results;
   Board board{RecordingSearchPolicy{&requestedDepth, &results}, TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(requestedDepth, 1);
@@ -620,7 +594,7 @@ TEST(UciIntegration, UsesMoveTimeWithoutClocks) {
   std::ostringstream humanOutput;
   int requestedDepth = 0;
   Board board{SlowSearchPolicy{&requestedDepth, std::chrono::milliseconds{75}}, TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(requestedDepth, 1);
@@ -635,7 +609,7 @@ TEST(UciIntegration, MoveTimeOverridesClockAndAllowsDepthLimit) {
   int requestedDepth = 0;
   std::vector<searching::SearchResult> results;
   Board board{RecordingSearchPolicy{&requestedDepth, &results}, TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(requestedDepth, 1);
@@ -650,7 +624,7 @@ TEST(UciIntegration, CapsRequestedSearchDepth) {
   std::ostringstream uciOutput;
   std::ostringstream humanOutput;
   Board board{ScoreSequenceSearchPolicy{&scores}, TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
 
@@ -689,7 +663,7 @@ TEST(UciIntegration, SelectsBlackIncrementForTimedSearch) {
   int requestedDepth = 0;
   std::vector<searching::SearchResult> results;
   Board board{RecordingSearchPolicy{&requestedDepth, &results}, TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(requestedDepth, 2);
@@ -703,7 +677,7 @@ TEST(UciIntegration, UsesLastDepthDurationToAvoidStartingAnotherDepth) {
   std::ostringstream humanOutput;
   int requestedDepth = 0;
   Board board{SlowSearchPolicy{&requestedDepth, std::chrono::milliseconds{75}}, TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(requestedDepth, 1);
@@ -738,7 +712,7 @@ TEST(UciIntegration, RejectsIncompleteOrInvalidTimeControls) {
   int requestedDepth = 0;
   std::vector<searching::SearchResult> results;
   Board board{RecordingSearchPolicy{&requestedDepth, &results}, TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(requestedDepth, 0);
@@ -771,7 +745,7 @@ TEST(UciIntegration, FormatsMateScoresWithinOneHundredPoints) {
     std::ostringstream uciOutput;
     std::ostringstream humanOutput;
     Board board{ScoreSequenceSearchPolicy{&singleScore}, TestTimePolicy{kTestTimePercentage}};
-    user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+    uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
     terminal.run();
 
     std::istringstream output{uciOutput.str()};
@@ -799,7 +773,7 @@ TEST(UciIntegration, ReplaysMovesAndResetsNewGame) {
   std::ostringstream uciOutput;
   std::ostringstream humanOutput;
   UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(notation::boardToFen(board.getState()),
@@ -813,7 +787,7 @@ TEST(UciIntegration, NewGameResetsBoardToStartPosition) {
   std::ostringstream uciOutput;
   std::ostringstream humanOutput;
   UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(notation::boardToFen(board.getState()), fen::kStartPosition);
@@ -831,7 +805,7 @@ TEST(UciIntegration, NewGameResetsSearchPolicyAndBoardHistory) {
   std::vector<searching::SearchResult> results;
   Board board{RecordingSearchPolicy{&requestedDepth, &results, nullptr, &resetCalls, &historySizes},
               TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
 
@@ -875,7 +849,7 @@ TEST(UciIntegration, ReportsErrorOnInvalidPositionAndSearchesToRequestedDepth) {
   std::ostringstream uciOutput;
   std::ostringstream humanOutput;
   UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(notation::boardToFen(board.getState()),
@@ -907,7 +881,7 @@ TEST(UciIntegration, RejectsInvalidDepthAndReportsNoLegalMove) {
   std::ostringstream uciOutput;
   std::ostringstream humanOutput;
   UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   const std::string output = uciOutput.str();
@@ -941,7 +915,7 @@ TEST(UciIntegration, ReportsCheckmateWithoutLegalMove) {
   std::ostringstream uciOutput;
   std::ostringstream humanOutput;
   UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   std::istringstream output{uciOutput.str()};
@@ -961,7 +935,7 @@ TEST(UciIntegration, ReportsNpsForFastSearch) {
   std::ostringstream uciOutput;
   std::ostringstream humanOutput;
   Board board{ZeroTimeSearchPolicy{}, TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   std::istringstream output{uciOutput.str()};
@@ -980,7 +954,7 @@ TEST(UciIntegration, ReportsElapsedTimeAndNps) {
   std::ostringstream uciOutput;
   std::ostringstream humanOutput;
   Board board{SubMillisecondSearchPolicy{}, TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   std::istringstream output{uciOutput.str()};
@@ -1002,7 +976,7 @@ TEST(UciIntegration, PlayAcceptsLegalMoveAndRejectsIllegalMove) {
   std::ostringstream uciOutput;
   std::ostringstream humanOutput;
   UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+  uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
   EXPECT_EQ(notation::boardToFen(board.getState()),
@@ -1028,7 +1002,7 @@ TEST(UciIntegration, ReplaysPromotionCastlingAndEnPassant) {
     std::ostringstream uciOutput;
     std::ostringstream humanOutput;
     UciBoard board{makeUciSearch(50), TestTimePolicy{kTestTimePercentage}};
-    user_interface::TerminalUI terminal{board, input, uciOutput, humanOutput};
+    uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
     terminal.run();
     EXPECT_EQ(notation::boardToFen(board.getState()), example.expected);
     EXPECT_TRUE(uciOutput.str().empty());

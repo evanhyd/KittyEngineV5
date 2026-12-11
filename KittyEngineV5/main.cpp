@@ -5,7 +5,7 @@
 #include "nnue_evaluation_policy.h"
 #include "noop_evaluation_policy.h"
 #include "equal_percentage_time_control_policy.h"
-#include "terminal_ui.h"
+#include "uci_protocol.h"
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -36,11 +36,12 @@ void printHelp() {
             << "  --type <hce|nnue|noop>                Evaluation policy: hce, nnue(default), noop\n"
             << "  --mode <bullet|blitz|rapid|classical> TT size: bullet=128MB, blitz=256MB, rapid=1GB(default), classical=2GB\n"
             << "  --search_config <path>                Search configuration YAML file (default: search_config.yaml)\n"
+            << "  --ui                                  Enable ASCII board rendering on stderr\n"
             << "  --help, -h                            Print CLI help and exit\n";
 }
 
 template <typename EvalPolicy>
-void runEngine(EvalPolicy&& evalPolicy, size_t ttCapacity, const bb::searching::NegamaxSearchConfig& searchConfig) {
+void runEngine(EvalPolicy&& evalPolicy, size_t ttCapacity, const bb::searching::NegamaxSearchConfig& searchConfig, bool enableUi) {
   constexpr float timePercentage = 0.05f;
 
   bb::Board board{
@@ -48,8 +49,8 @@ void runEngine(EvalPolicy&& evalPolicy, size_t ttCapacity, const bb::searching::
     bb::time_control::EqualPercentageTimeControlPolicy{timePercentage}
   };
 
-  bb::user_interface::TerminalUI terminal{ board, std::cin, std::cout, std::cerr };
-  terminal.run();
+  bb::uci::UciProtocol uci{ board, std::cin, std::cout, std::cerr, enableUi };
+  uci.run();
 }
 
 int main(int argc, char* argv[]) {
@@ -58,6 +59,7 @@ int main(int argc, char* argv[]) {
   std::string_view type = "nnue";
   std::string_view mode = "rapid";
   std::string_view searchConfigPath = "search_config.yaml";
+  bool enableUi = false;
 
   const std::span args(argv + 1, static_cast<size_t>(std::max(0, argc - 1)));
   for (size_t i = 0; i < args.size(); ++i) {
@@ -72,6 +74,8 @@ int main(int argc, char* argv[]) {
       mode = args[++i];
     } else if (arg == "--search_config" && i + 1 < args.size()) {
       searchConfigPath = args[++i];
+    } else if (arg == "--ui") {
+      enableUi = true;
     } else {
       printHelp();
       return 1;
@@ -95,11 +99,11 @@ int main(int argc, char* argv[]) {
 
   try {
     if (type == "nnue") {
-      runEngine(bb::evaluation::NNUEEvaluationPolicy{"weights.bin"}, *ttCapacity, searchConfig);
+      runEngine(bb::evaluation::NNUEEvaluationPolicy{"weights.bin"}, *ttCapacity, searchConfig, enableUi);
     } else if (type == "hce") {
-      runEngine(bb::evaluation::HandCraftEvaluationPolicy{}, *ttCapacity, searchConfig);
+      runEngine(bb::evaluation::HandCraftEvaluationPolicy{}, *ttCapacity, searchConfig, enableUi);
     } else if (type == "noop") {
-      runEngine(bb::evaluation::NoopEvaluationPolicy{}, *ttCapacity, searchConfig);
+      runEngine(bb::evaluation::NoopEvaluationPolicy{}, *ttCapacity, searchConfig, enableUi);
     } else {
       printHelp();
       return 1;
