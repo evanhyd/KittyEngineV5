@@ -369,8 +369,8 @@ DiagnosticsScratch/
 /NUL.exe
 
 *.json
+*.jsonl
+*.log
+*.txt
 *.ps1
-/KittyEngineV5/search_config.yaml
-/search_config.yaml
-/failed_failed_puzzle.jsonl
-/failed_failed_puzzle_new.jsonl
+*.yaml

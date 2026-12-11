@@ -7,6 +7,7 @@ namespace bb::time_control {
   class EqualPercentageTimeControlPolicy {
     const float percentage_;
     bool isTimeControlSet_ = false;
+    bool isMoveTime_ = false;
     std::array<std::chrono::milliseconds, kSideSize> searchingTime_{};
     std::chrono::high_resolution_clock::time_point start_{};
     std::chrono::high_resolution_clock::time_point lastSearchStart_{};
@@ -28,12 +29,14 @@ namespace bb::time_control {
       using namespace std::chrono;
 
       isTimeControlSet_ = timeControl.has_value();
+      isMoveTime_ = false;
       if (isTimeControlSet_) {
         start_ = high_resolution_clock::now();
         lastSearchStart_ = start_;
 
         // Calculate the allowed thinking time.
         if (timeControl->moveTime) {
+          isMoveTime_ = true;
           searchingTime_.fill(*timeControl->moveTime);
         } else {
           searchingTime_[White] = computeBudget(timeControl->wtime.value_or(0ms), timeControl->winc.value_or(0ms), timeControl->movesToGo);
@@ -45,6 +48,9 @@ namespace bb::time_control {
     bool isTimeUpSoft(Side side) {
       if (!isTimeControlSet_) {
         return false;
+      }
+      if (isMoveTime_) {
+        return isTimeUpHard(side);
       }
 
       const auto now = std::chrono::high_resolution_clock::now();
