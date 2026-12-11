@@ -5,7 +5,7 @@
 #include "negamax_search_policy.h"
 #include "notation.h"
 #include "position_fens.h"
-#include "terminal_ui.h"
+#include "uci_protocol.h"
 #include "test_move_callback.h"
 #include "test_search_config.h"
 #include <cstddef>
@@ -216,7 +216,7 @@ TEST(TerminalUI, PrintsWelcomeMessage) {
   std::ostringstream uciOut;
   std::ostringstream humanOut;
   TestBoard board{makeTestSearch(50), TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal(board, in, uciOut, humanOut);
+  uci::UciProtocol terminal(board, in, uciOut, humanOut);
   terminal.run();
   EXPECT_NE(humanOut.str().find("Welcome to KittyEngineV5"), std::string::npos);
   EXPECT_NE(humanOut.str().find("FEN: " + std::string(fen::kStartPosition)), std::string::npos);
@@ -228,7 +228,7 @@ TEST(TerminalUI, RunStopsAtQuitOrEndOfInput) {
   std::ostringstream uciOut;
   std::ostringstream humanOut;
   TestBoard board{makeTestSearch(50), TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal(board, in, uciOut, humanOut);
+  uci::UciProtocol terminal(board, in, uciOut, humanOut);
   terminal.run();
   EXPECT_EQ(humanOut.str().find("FEN: "), humanOut.str().rfind("FEN: "));
   EXPECT_TRUE(uciOut.str().empty());
@@ -242,7 +242,7 @@ TEST(TerminalUI, RendersBoardAndSuppressesUnchangedFrames) {
   std::ostringstream uciOut;
   std::ostringstream humanOut;
   TestBoard board{makeTestSearch(50), TestTimePolicy{kTestTimePercentage}};
-  user_interface::TerminalUI terminal(board, in, uciOut, humanOut);
+  uci::UciProtocol terminal(board, in, uciOut, humanOut);
 
   terminal.run();
   const std::string output = humanOut.str();

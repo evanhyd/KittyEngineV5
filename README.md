@@ -28,6 +28,7 @@ Options:
   --type <hce|nnue|noop>                Evaluation policy: hce, nnue (default), noop
   --mode <bullet|blitz|rapid|classical> TT size: bullet=64MB, blitz=256MB, rapid=1GB (default), classical=2GB
   --search_config <path>                Search configuration YAML file (default: search_config.yaml)
+  --ui                                  Enable ASCII board rendering on stderr
   --help, -h                            Print CLI help and exit
 ```
 
@@ -162,6 +163,7 @@ flowchart TD
 | `go wtime <ms> btime <ms> [winc <ms>] [binc <ms>] [movestogo <N>]` | Search with clock times and increments. |
 | `quit` | Exit the engine. |
 | `play <move>` | Play a move directly on the board (terminal extension). |
+| `board` | Print the current ASCII board (terminal extension). |
 | `perft depth <N> [detail]` | Run perft move path enumeration test. |
 
 ## Perft Benchmarks

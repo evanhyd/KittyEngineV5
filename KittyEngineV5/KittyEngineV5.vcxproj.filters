@@ -34,9 +34,6 @@
     <ClCompile Include="main.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="uci_protocol.cpp">
-      <Filter>Cores\User Interface</Filter>
-    </ClCompile>
     <ClCompile Include="boardstate.cpp">
       <Filter>Cores</Filter>
     </ClCompile>
@@ -71,9 +68,6 @@
     </ClInclude>
     <ClInclude Include="board.h">
       <Filter>Cores</Filter>
-    </ClInclude>
-    <ClInclude Include="terminal_ui.h">
-      <Filter>Cores\User Interface</Filter>
     </ClInclude>
     <ClInclude Include="uci_protocol.h">
       <Filter>Cores\User Interface</Filter>

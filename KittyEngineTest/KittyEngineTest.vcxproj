@@ -134,7 +134,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup>
     <Link>
-      <AdditionalDependencies>gtest.lib;gtest_main.lib;$(EngineObjectDirectory)boardstate.obj;$(EngineObjectDirectory)notation.obj;$(EngineObjectDirectory)uci_protocol.obj;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>gtest.lib;gtest_main.lib;$(EngineObjectDirectory)boardstate.obj;$(EngineObjectDirectory)notation.obj;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(GTestInstalledRoot)$(GTestLibrarySubdir)lib;$(GTestInstalledRoot)$(GTestLibrarySubdir)lib\manual-link;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
     <ClCompile>
