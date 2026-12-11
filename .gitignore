@@ -372,3 +372,5 @@ DiagnosticsScratch/
 *.ps1
 /KittyEngineV5/search_config.yaml
 /search_config.yaml
+/failed_failed_puzzle.jsonl
+/failed_failed_puzzle_new.jsonl
