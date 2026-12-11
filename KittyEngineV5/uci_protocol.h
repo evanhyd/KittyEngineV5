@@ -355,7 +355,7 @@ namespace bb::uci {
     }
 
     void run() {
-      humanOutput_ << std::format("Welcome to KittyEngineV5.\nBuild Version: {}_{}\n", __DATE__, __TIME__);
+      humanOutput_ << std::format("KittyEngineV5 meow meow meow~.\nBuild Version: {} - {}\n", __DATE__, __TIME__);
       render();
 
       running_ = true;
