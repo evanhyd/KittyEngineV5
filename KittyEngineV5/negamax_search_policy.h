@@ -9,6 +9,7 @@
 #include "negamax_search_config.h"
 #include "aspiration_window.h"
 #include "negamax_search_state.h"
+#include "check_info.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -389,6 +390,7 @@ namespace bb::searching {
       int quietCount = 0;
       size_t searchedMoves = 0;
       size_t totalMoves = hasTTMove ? 1 : picker.moves().size();
+      CheckInfo checkInfo;
       for (size_t moveIndex = 0; moveIndex < totalMoves; ++moveIndex) {
         const auto picked = picker.pick<meta>(ttInfo.move, context.state);
         const Move move = picked.move;
@@ -408,12 +410,10 @@ namespace bb::searching {
 
           if (!inCheck && searchedMoves > 0) {
             if (picked.isQuiet()) {
-              // Late Move Pruning.
-              if (canApplyLateMovePruning(depth, quietCount, isImproved, bestEval.score)) {
-                continue;
-              }
-              // Futility Pruning.
-              if (canApplyFutilityPruning(depth, correctStaticScore, bestEval.score, isImproved)) {
+              // Late Move Pruning & Futility Pruning.
+              if ((canApplyLateMovePruning(depth, quietCount, isImproved, bestEval.score) ||
+                   canApplyFutilityPruning(depth, correctStaticScore, bestEval.score, isImproved)) &&
+                  !checkInfo.template givesCheck<meta.side, true>(context.state, move)) {
                 continue;
               }
             } else if (isViolent && canApplySeePruning(depth, move, picked.heuristicScore)) {

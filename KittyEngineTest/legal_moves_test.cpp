@@ -1,4 +1,5 @@
 #include "boardstate.h"
+#include "check_info.h"
 #include "position_fens.h"
 #include "test_move_callback.h"
 #include <algorithm>
@@ -513,4 +514,48 @@ TEST(BoardState, BlackMoveAndEnPassantRestoreColor) {
   EXPECT_EQ(enpassant.getSide(), Black);
   enpassant.unmakeMove<White>(capture, undo, testing_support::NoOpMoveCallback{});
   EXPECT_EQ(enpassant.getSide(), White);
+}
+
+TEST(CheckInfo, GivesCheckMatchesMakeMoveIsInCheck) {
+  const std::vector<std::string> fens = {
+    "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", // Kiwipete
+    "8/R7/4N1k1/R7/1Pr5/1r5P/2b2PP1/2K5 b - - 5 45",                        // Discovered check
+    "4k3/2P5/8/8/8/8/8/4K3 w - - 0 1",                                      // Promotions
+    "5k2/8/8/8/8/8/8/R3K2R w KQ - 0 1",                                     // Castling O-O check
+    "3k4/8/8/8/8/8/8/R3K2R w KQ - 0 1",                                     // Castling O-O-O check
+    "8/8/8/R2pP2k/8/8/8/4K3 w - d6 0 1",                                    // En passant rank discovered check
+    "8/7k/8/3pP3/2B5/8/8/4K3 w - d6 0 1",                                   // En passant diagonal discovered check
+    "8/4k3/8/3pP3/8/8/8/4K3 w - d6 0 1",                                    // En passant direct pawn check
+  };
+
+  for (const auto& fen : fens) {
+    BoardState state{fen};
+    bb::searching::CheckInfo checkInfo;
+    MoveList moves;
+    if (state.getSide() == White) {
+      state.generateMoves<White>(moves);
+      for (const Move move : moves) {
+        const bool predicted = checkInfo.givesCheck<White>(state, move);
+        const auto undo = state.makeMove<White>(move, testing_support::NoOpMoveCallback{});
+        const bool actual = state.isInCheck<Black>();
+        state.unmakeMove<White>(move, undo, testing_support::NoOpMoveCallback{});
+        EXPECT_EQ(predicted, actual) << "FEN: " << fen;
+        if (!move.isViolentMove()) {
+          EXPECT_EQ((checkInfo.givesCheck<White, true>(state, move)), actual) << "FEN: " << fen;
+        }
+      }
+    } else {
+      state.generateMoves<Black>(moves);
+      for (const Move move : moves) {
+        const bool predicted = checkInfo.givesCheck<Black>(state, move);
+        const auto undo = state.makeMove<Black>(move, testing_support::NoOpMoveCallback{});
+        const bool actual = state.isInCheck<White>();
+        state.unmakeMove<Black>(move, undo, testing_support::NoOpMoveCallback{});
+        EXPECT_EQ(predicted, actual) << "FEN: " << fen;
+        if (!move.isViolentMove()) {
+          EXPECT_EQ((checkInfo.givesCheck<Black, true>(state, move)), actual) << "FEN: " << fen;
+        }
+      }
+    }
+  }
 }
