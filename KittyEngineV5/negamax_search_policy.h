@@ -75,7 +75,7 @@ namespace bb::searching {
         return false;
       }
       const int32_t margin = config_.futilityMultiplier * depth + config_.futilityBase + (isImproved ? config_.futilityImprovingBonus : 0);
-      return correctStaticScore + margin <= bestScore;
+      return correctStaticScore + margin <= bestScore && !isCheckmateScore(bestScore);
     }
 
     bool canApplySeePruning(int depth, Move move, int32_t see) const noexcept {
@@ -110,8 +110,10 @@ namespace bb::searching {
     }
 
     template <Side side>
-    int32_t computeCorrectStaticScore(int32_t staticScore, ZobristHash::Hash pawnHash) const noexcept {
-      return clampToNonMateScore(staticScore + historyHeuristics_->template getPawnCorrection<side>(pawnHash));
+    int32_t computeCorrectStaticScore(const BoardState& state, int32_t staticScore) const noexcept {
+      const int32_t corrected = staticScore + historyHeuristics_->template getPawnCorrection<side>(state.getPawnHash());
+      const int32_t scaled = corrected * (200 - state.getHalfmove()) / 200;
+      return clampToNonMateScore(scaled);
     }
 
     static bool canUpdatePawnCorrection(bool inCheck, Move bestMove, Eval eval) noexcept {
@@ -303,7 +305,7 @@ namespace bb::searching {
       const bool inCheck = frame->template isInCheck<meta.side>(context.state);
       const int32_t staticScore = !inCheck ? frame->getStaticScore(context.state, evalPolicy_) : 0;
       const int32_t correctStaticScore = !inCheck
-        ? frame->getCorrectStaticScore([&]() noexcept { return computeCorrectStaticScore<meta.side>(staticScore, context.state.getPawnHash()); })
+        ? frame->getCorrectStaticScore([&]() noexcept { return computeCorrectStaticScore<meta.side>(context.state, staticScore); })
         : 0;
       const bool isImproved = meta.isInternal() && !inCheck && frame->isImproving(ply, config_.improvingThreshold);
       frame->isImproved = isImproved;
@@ -387,6 +389,7 @@ namespace bb::searching {
       int quietCount = 0;
       size_t searchedMoves = 0;
       size_t totalMoves = hasTTMove ? 1 : picker.moves().size();
+      BoardState::CheckInfo checkInfo;
       for (size_t moveIndex = 0; moveIndex < totalMoves; ++moveIndex) {
         const auto picked = picker.pick<meta>(ttInfo.move, context.state);
         const Move move = picked.move;
@@ -406,12 +409,10 @@ namespace bb::searching {
 
           if (!inCheck && searchedMoves > 0) {
             if (picked.isQuiet()) {
-              // Late Move Pruning.
-              if (canApplyLateMovePruning(depth, quietCount, isImproved, bestEval.score)) {
-                continue;
-              }
-              // Futility Pruning.
-              if (canApplyFutilityPruning(depth, correctStaticScore, bestEval.score, isImproved)) {
+              // Late Move Pruning & Futility Pruning.
+              if ((canApplyLateMovePruning(depth, quietCount, isImproved, bestEval.score) ||
+                   canApplyFutilityPruning(depth, correctStaticScore, bestEval.score, isImproved)) &&
+                  !context.state.template givesCheck<meta.side>(move, checkInfo)) {
                 continue;
               }
             } else if (isViolent && canApplySeePruning(depth, move, picked.heuristicScore)) {
@@ -566,7 +567,7 @@ namespace bb::searching {
         // TODO: Fix this brittle design.
         frame->clear();
         frame->staticScore = evalPolicy_.evaluate(state);
-        frame->correctStaticScore = computeCorrectStaticScore<side>(frame->staticScore, state.getPawnHash());
+        frame->correctStaticScore = computeCorrectStaticScore<side>(state, frame->staticScore);
         frame->inCheck = state.template isInCheck<side>();
         frame->isPVNode = true;
       }

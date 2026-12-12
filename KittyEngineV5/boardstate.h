@@ -250,6 +250,93 @@ namespace bb {
               (getAttack<Rook>(kingSq, occup) & (bitboards_[enemy][Rook] | bitboards_[enemy][Queen])));
     }
 
+    struct CheckInfo {
+      std::array<Bitboard, kPieceSize> checkSquares;
+      Bitboard discoveredCheckBlockers;
+      Square enemyKingSquare = NoSquare;
+
+      constexpr bool isInitialized() const noexcept {
+        return enemyKingSquare != NoSquare;
+      }
+    };
+
+    template <Side ally>
+    constexpr void initCheckInfo(CheckInfo& info) const noexcept {
+      constexpr Side enemy = getOtherSide(ally);
+      const Square enemyKingSquare = peekPiece(bitboards_[enemy][King]);
+      const Bitboard allyOccupancy = getOccupancy(ally);
+      const Bitboard enemyOccupancy = getOccupancy(enemy);
+      const Bitboard bothOccupancy = allyOccupancy | enemyOccupancy;
+      const Bitboard diagonalSliders = bitboards_[ally][Bishop] | bitboards_[ally][Queen];
+      const Bitboard orthogonalSliders = bitboards_[ally][Rook] | bitboards_[ally][Queen];
+
+      info.enemyKingSquare = enemyKingSquare;
+      info.checkSquares[Pawn] = getAttack<Pawn, enemy>(enemyKingSquare);
+      info.checkSquares[Knight] = getAttack<Knight>(enemyKingSquare);
+      info.checkSquares[Bishop] = diagonalSliders ? getAttack<Bishop>(enemyKingSquare, bothOccupancy) : 0;
+      info.checkSquares[Rook] = orthogonalSliders ? getAttack<Rook>(enemyKingSquare, bothOccupancy) : 0;
+      info.checkSquares[Queen] = info.checkSquares[Bishop] | info.checkSquares[Rook];
+      info.checkSquares[King] = 0;
+
+      Bitboard discoveredCheckBlockers = 0;
+      Bitboard sliders =
+        (diagonalSliders ? (getAttack<Bishop>(enemyKingSquare, enemyOccupancy) & diagonalSliders) : 0) |
+        (orthogonalSliders ? (getAttack<Rook>(enemyKingSquare, enemyOccupancy) & orthogonalSliders) : 0);
+      for (; sliders; sliders = popPiece(sliders)) {
+        const Square sliderSquare = peekPiece(sliders);
+        const Bitboard blockers = kSquareBetweenMasks[enemyKingSquare][sliderSquare] & allyOccupancy;
+        if (popPiece(blockers) == 0) {
+          discoveredCheckBlockers |= blockers;
+        }
+      }
+      info.discoveredCheckBlockers = discoveredCheckBlockers;
+    }
+
+    template <Side ally>
+    constexpr bool givesCheck(Move move, CheckInfo& info) const noexcept {
+      if (!info.isInitialized()) [[unlikely]] {
+        initCheckInfo<ally>(info);
+      }
+      const Square srce = move.from();
+      const Square dest = move.to();
+      const Piece movedPiece = move.getMovedPiece();
+
+      if (isSquareSet(info.checkSquares[movedPiece], dest)) {
+        return true;
+      }
+      if (isSquareSet(info.discoveredCheckBlockers, srce) &&
+          !isSquareSet(kLineOfSightMasks[info.enemyKingSquare][srce], dest)) {
+        return true;
+      }
+
+      const Piece promotion = move.getPromotedPieceType();
+      if (promotion == NoPiece && !move.isEnpassant() && !move.isCastling()) [[likely]] {
+        return false;
+      }
+
+      const Bitboard bothOccupancy = getOccupancy(White) | getOccupancy(Black);
+      if (promotion != NoPiece) {
+        const Bitboard occupancy = unsetSquare(bothOccupancy, srce);
+        switch (promotion) {
+          case Knight: return isSquareSet(info.checkSquares[Knight], dest);
+          case Bishop: return isSquareSet(getAttack<Bishop>(info.enemyKingSquare, occupancy), dest);
+          case Rook:   return isSquareSet(getAttack<Rook>(info.enemyKingSquare, occupancy), dest);
+          case Queen:  return isSquareSet(getAttack<Bishop>(info.enemyKingSquare, occupancy) | getAttack<Rook>(info.enemyKingSquare, occupancy), dest);
+          default:     return false;
+        }
+      }
+      if (move.isCastling()) {
+        const Square rookFrom = dest > srce ? (ally == White ? H1 : H8) : (ally == White ? A1 : A8);
+        const Square rookTo = dest > srce ? dest - 1 : dest + 1;
+        const Bitboard occupancy = setSquare(unsetSquare(setSquare(unsetSquare(bothOccupancy, srce), dest), rookFrom), rookTo);
+        return isSquareSet(getAttack<Rook>(info.enemyKingSquare, occupancy), rookTo);
+      }
+      const Square capturedSquare = (ally == White ? squareDown(dest) : squareUp(dest));
+      const Bitboard occupancy = unsetSquare(setSquare(unsetSquare(bothOccupancy, srce), dest), capturedSquare);
+      return (getAttack<Bishop>(info.enemyKingSquare, occupancy) & (bitboards_[ally][Bishop] | bitboards_[ally][Queen])) ||
+             (getAttack<Rook>(info.enemyKingSquare, occupancy) & (bitboards_[ally][Rook] | bitboards_[ally][Queen]));
+    }
+
     template <Side ally, bool violentOnly = false>
     constexpr void generateMoves(MoveList& moves) const noexcept {
       constexpr Side enemy = getOtherSide(ally);

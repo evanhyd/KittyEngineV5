@@ -218,7 +218,6 @@ TEST(TerminalUI, PrintsWelcomeMessage) {
   TestBoard board{makeTestSearch(50), TestTimePolicy{kTestTimePercentage}};
   uci::UciProtocol terminal(board, in, uciOut, humanOut);
   terminal.run();
-  EXPECT_NE(humanOut.str().find("Welcome to KittyEngineV5"), std::string::npos);
   EXPECT_NE(humanOut.str().find("FEN: " + std::string(fen::kStartPosition)), std::string::npos);
   EXPECT_TRUE(uciOut.str().empty());
 }

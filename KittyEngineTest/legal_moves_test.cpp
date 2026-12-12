@@ -514,3 +514,41 @@ TEST(BoardState, BlackMoveAndEnPassantRestoreColor) {
   enpassant.unmakeMove<White>(capture, undo, testing_support::NoOpMoveCallback{});
   EXPECT_EQ(enpassant.getSide(), White);
 }
+
+TEST(BoardState, GivesCheckMatchesMakeMoveIsInCheck) {
+  const std::vector<std::string> fens = {
+    "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", // Kiwipete
+    "8/R7/4N1k1/R7/1Pr5/1r5P/2b2PP1/2K5 b - - 5 45",                        // Discovered check (QeA9f)
+    "4k3/2P5/8/8/8/8/8/4K3 w - - 0 1",                                      // Promotions (Q/R/B/N checks)
+    "5k2/8/8/8/8/8/8/R3K2R w KQ - 0 1",                                     // Castling O-O gives check
+    "3k4/8/8/8/8/8/8/R3K2R w KQ - 0 1",                                     // Castling O-O-O gives check
+    "8/8/8/R2pP2k/8/8/8/4K3 w - d6 0 1",                                    // En passant discovered rank check
+    "8/7k/8/3pP3/2B5/8/8/4K3 w - d6 0 1",                                   // En passant discovered diagonal check
+    "8/4k3/8/3pP3/8/8/8/4K3 w - d6 0 1",                                    // En passant direct pawn check
+  };
+
+  for (const auto& fen : fens) {
+    BoardState state{fen};
+    BoardState::CheckInfo checkInfo;
+    MoveList moves;
+    if (state.getSide() == White) {
+      state.generateMoves<White>(moves);
+      for (const Move move : moves) {
+        const bool predicted = state.givesCheck<White>(move, checkInfo);
+        const auto undo = state.makeMove<White>(move, testing_support::NoOpMoveCallback{});
+        const bool actual = state.isInCheck<Black>();
+        state.unmakeMove<White>(move, undo, testing_support::NoOpMoveCallback{});
+        EXPECT_EQ(predicted, actual) << "FEN: " << fen;
+      }
+    } else {
+      state.generateMoves<Black>(moves);
+      for (const Move move : moves) {
+        const bool predicted = state.givesCheck<Black>(move, checkInfo);
+        const auto undo = state.makeMove<Black>(move, testing_support::NoOpMoveCallback{});
+        const bool actual = state.isInCheck<White>();
+        state.unmakeMove<Black>(move, undo, testing_support::NoOpMoveCallback{});
+        EXPECT_EQ(predicted, actual) << "FEN: " << fen;
+      }
+    }
+  }
+}

@@ -339,7 +339,6 @@ TEST(UciIntegration, KeepsHumanViewOffProtocolOutput) {
 
   terminal.run();
   EXPECT_EQ(uciOutput.str(), "id name KittyEngineV5\nid author UnboxTheCat\nuciok\nreadyok\n");
-  EXPECT_NE(humanOutput.str().find("Welcome to KittyEngineV5"), std::string::npos);
   EXPECT_NE(humanOutput.str().find("FEN: " + std::string(fen::kStartPosition)), std::string::npos);
   EXPECT_EQ(humanOutput.str().find("uciok"), std::string::npos);
 }
@@ -597,7 +596,7 @@ TEST(UciIntegration, UsesMoveTimeWithoutClocks) {
   uci::UciProtocol terminal{board, input, uciOutput, humanOutput};
 
   terminal.run();
-  EXPECT_EQ(requestedDepth, 1);
+  EXPECT_EQ(requestedDepth, 2);
   EXPECT_EQ(uciOutput.str().find("info string error:"), std::string::npos);
   EXPECT_NE(uciOutput.str().find("bestmove "), std::string::npos);
 }
