@@ -1,4 +1,6 @@
 #pragma once
+#include "bitboard.h"
+#include <array>
 #include <cstdint>
 #include <charconv>
 #include <format>
@@ -32,6 +34,12 @@ namespace bb::searching {
     int32_t futilityBase;
     int32_t futilityImprovingBonus;
 
+    // Move Ordering
+    int32_t goodCaptureSeeMargin;
+
+    // SEE Piece Values (Pawn and King are fixed anchors; Knight..Queen are tunable)
+    std::array<int32_t, kPieceSize> seePieceValues{ 100, 300, 300, 500, 900, 10000 };
+
     // SEE Pruning
     static constexpr int seePruningDepth = 6;
     int32_t seePruningMultiplier;
@@ -49,8 +57,8 @@ namespace bb::searching {
     double lateMoveReductionHistoryK;
     double lateMoveReductionHistoryB;
 
-    // Internal Iterative Deepening
-    int internalIterativeDeepeningDepth;
+    // Internal Iterative Reduction
+    int internalIterativeReductionDepth;
 
     // Singular Extension
     int singularExtensionDepth;
@@ -93,18 +101,25 @@ namespace bb::searching {
         "  multiplier: {}\n"
         "  base: {}\n"
         "  improving_bonus: {}\n\n"
+        "move_ordering:\n"
+        "  good_capture_see_margin: {}\n\n"
+        "see_piece_values:\n"
+        "  knight: {}\n"
+        "  bishop: {}\n"
+        "  rook: {}\n"
+        "  queen: {}\n\n"
         "see_pruning:\n"
         "  multiplier: {}\n"
         "  base: {}\n\n"
         "late_move_pruning:\n"
         "  multiplier: {}\n"
         "  base: {}\n\n"
-        "late_move_reductions:\n"
+        "late_move_reduction:\n"
         "  base: {}\n"
         "  divisor: {}\n"
         "  history_k: {}\n"
         "  history_b: {}\n\n"
-        "internal_iterative_deepening:\n"
+        "internal_iterative_reduction:\n"
         "  depth: {}\n\n"
         "singular_extension:\n"
         "  depth: {}\n"
@@ -130,6 +145,11 @@ namespace bb::searching {
         futilityMultiplier,
         futilityBase,
         futilityImprovingBonus,
+        goodCaptureSeeMargin,
+        seePieceValues[Knight],
+        seePieceValues[Bishop],
+        seePieceValues[Rook],
+        seePieceValues[Queen],
         seePruningMultiplier,
         seePruningBase,
         lateMovePruningMultiplier,
@@ -138,7 +158,7 @@ namespace bb::searching {
         lateMoveReductionDivisor,
         lateMoveReductionHistoryK,
         lateMoveReductionHistoryB,
-        internalIterativeDeepeningDepth,
+        internalIterativeReductionDepth,
         singularExtensionDepth,
         singularExtensionMultiplier,
         singularExtensionBase,
@@ -251,6 +271,20 @@ namespace bb::searching {
         } else if (matchesKey(section, rawKey, "futilitypruningimprovingbonus")) {
           parseInt(rawVal, futilityImprovingBonus);
         }
+        // Move Ordering
+        else if (matchesKey(section, rawKey, "moveorderinggoodcaptureseemargin")) {
+          parseInt(rawVal, goodCaptureSeeMargin);
+        }
+        // SEE Piece Values
+        else if (matchesKey(section, rawKey, "seepiecevaluesknight")) {
+          parseInt(rawVal, seePieceValues[Knight]);
+        } else if (matchesKey(section, rawKey, "seepiecevaluesbishop")) {
+          parseInt(rawVal, seePieceValues[Bishop]);
+        } else if (matchesKey(section, rawKey, "seepiecevaluesrook")) {
+          parseInt(rawVal, seePieceValues[Rook]);
+        } else if (matchesKey(section, rawKey, "seepiecevaluesqueen")) {
+          parseInt(rawVal, seePieceValues[Queen]);
+        }
         // SEE
         else if (matchesKey(section, rawKey, "seepruningmultiplier")) {
           parseInt(rawVal, seePruningMultiplier);
@@ -264,18 +298,18 @@ namespace bb::searching {
           parseInt(rawVal, lateMovePruningBase);
         }
         // LMR
-        else if (matchesKey(section, rawKey, "latemovereductionsbase")) {
+        else if (matchesKey(section, rawKey, "latemovereductionbase")) {
           parseDouble(rawVal, lateMoveReductionBase);
-        } else if (matchesKey(section, rawKey, "latemovereductionsdivisor")) {
+        } else if (matchesKey(section, rawKey, "latemovereductiondivisor")) {
           parseDouble(rawVal, lateMoveReductionDivisor);
-        } else if (matchesKey(section, rawKey, "latemovereductionshistoryk")) {
+        } else if (matchesKey(section, rawKey, "latemovereductionhistoryk")) {
           parseDouble(rawVal, lateMoveReductionHistoryK);
-        } else if (matchesKey(section, rawKey, "latemovereductionshistoryb")) {
+        } else if (matchesKey(section, rawKey, "latemovereductionhistoryb")) {
           parseDouble(rawVal, lateMoveReductionHistoryB);
         }
-        // Internal Iterative Deepening
-        else if (matchesKey(section, rawKey, "internaliterativedeepeningdepth")) {
-          parseInt(rawVal, internalIterativeDeepeningDepth);
+        // Internal Iterative Reduction
+        else if (matchesKey(section, rawKey, "internaliterativereductiondepth")) {
+          parseInt(rawVal, internalIterativeReductionDepth);
         }
         // Singular Extension
         else if (matchesKey(section, rawKey, "singularextensiondepth")) {

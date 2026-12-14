@@ -41,7 +41,7 @@ namespace bb::searching {
 
     // HEURISTICS CONDITION CHECK // 
     bool canApplyInternalIterativeReduction(int depth, Move ttMove) const noexcept {
-      return depth >= config_.internalIterativeDeepeningDepth && !ttMove;
+      return depth >= config_.internalIterativeReductionDepth && !ttMove;
     }
 
     template <Side side>
@@ -182,7 +182,8 @@ namespace bb::searching {
       const int32_t score = denormalizeScore(ttEntry->score, ply);
       typename TTInfo::Type type = TTInfo::Type::None;
 
-      if (meta.isPV) {
+      const int halfmove = context.state.getHalfmove();
+      if (meta.isPV || halfmove >= 90 || (halfmove >= 40 && ttEntry->age != ttTable_.getAge())) {
         type = TTInfo::Type::Staled;
       } else if ((ttEntry->isLowerBound() && score >= beta) || (ttEntry->isUpperBound() && score <= alpha) || ttEntry->isExact()) {
         type = (ttEntry->depth >= depth) ? TTInfo::Type::Cutoff : TTInfo::Type::Staled;
@@ -302,7 +303,7 @@ namespace bb::searching {
       Eval bestEval(alpha, false);
       const Move prev1 = frame->getPrevMove(ply, 1);
       const Move prev2 = frame->getPrevMove(ply, 2);
-      StagedMovePicker picker(ply, prev1, prev2, *historyHeuristics_);
+      StagedMovePicker picker(ply, prev1, prev2, *historyHeuristics_, config_);
       const bool inCheck = frame->template isInCheck<meta.side>(context.state);
       const int32_t staticScore = !inCheck ? frame->getStaticScore(context.state, evalPolicy_) : 0;
       const int32_t correctStaticScore = !inCheck
@@ -392,7 +393,7 @@ namespace bb::searching {
       size_t totalMoves = hasTTMove ? 1 : picker.moves().size();
       CheckInfo checkInfo;
       for (size_t moveIndex = 0; moveIndex < totalMoves; ++moveIndex) {
-        const auto picked = picker.pick<meta>(ttInfo.move, context.state);
+        const auto picked = picker.pick<meta>(ttInfo.move, context.state, inCheck);
         const Move move = picked.move;
         if constexpr (meta.isSingularSearch) {
           if (move == frame->excludedMove) {
@@ -461,8 +462,8 @@ namespace bb::searching {
         // Search full window if queiscence.
         const bool isFirstMove = (searchedMoves++ == 0);
         const MoveUndo undo = context.state.template makeMove<meta.side>(move, evalPolicy_);
+        ttTable_.prefetch(context.state.getHash());
         context.history.push(context.state.getHash());
-        //ttTable_.prefetch(context.state.getHash());
         const Eval eval = [&]() -> Eval {
           if constexpr (meta.isInternal()) {
             return searchPVS<meta>(context, frame, depth, depth - 1 + extension, isFirstMove ? 0 : moveIndex, picked, bestEval.score, beta);
@@ -611,7 +612,7 @@ namespace bb::searching {
       const int32_t ttScore = (ttInfo.type != TTInfo::Type::None ? ttInfo.score : 0);
       AspirationWindow window(context.maxDepth, ttScore, aspirationWindow_, config_.aspirationWindowDivisor);
 
-      StagedMovePicker picker(0, {}, {}, *historyHeuristics_);
+      StagedMovePicker picker(0, {}, {}, *historyHeuristics_, config_);
       picker.moves() = rootMoves_;
 
       // Search for the best move.
@@ -623,7 +624,7 @@ namespace bb::searching {
         picker.rePick();
         const size_t totalMoves = picker.moves().size();
         for (size_t moveIndex = 0; moveIndex < totalMoves; ++moveIndex) {
-          const auto picked = picker.pick<meta>(ttInfo.move, state);
+          const auto picked = picker.pick<meta>(ttInfo.move, state, inCheck);
           const Move move = picked.move;
 
           const MoveUndo undo = state.template makeMove<side>(move, evalPolicy_);

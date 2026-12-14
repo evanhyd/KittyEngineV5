@@ -3,6 +3,7 @@
 #include "boardstate.h"
 #include "node_meta.h"
 #include "history_heuristics.h"
+#include "negamax_search_config.h"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -17,7 +18,7 @@
 namespace bb::searching {
 
   // Lazily pick moves in priority stages entirely in-place:
-  // TT Move -> Good Violent (Queen promos & SEE >= 0) -> Killers -> Good Quiets -> Bad Quiets -> Bad Violent (SEE < 0 & Underpromos).
+  // TT Move -> Good Violent (Queen promos & SEE >= margin) -> Killers -> Good Quiets -> Bad Quiets -> Bad Violent (SEE < margin & Underpromos).
   class StagedMovePicker {
     enum class Stage : uint8_t {
       TTMove,
@@ -27,21 +28,43 @@ namespace bb::searching {
       Killer2,
       Quiets,
       YieldQuiets,
+      SortBadViolent,
       BadViolent
     };
 
-    static constexpr int32_t kSeeMargin = 0;
     static constexpr int32_t kPromotionPriority = 2'000'000;
     static constexpr int32_t kGoodCapturePriority = 1'000'000;
     static constexpr int32_t kBadViolentPriority = -1'000'000;
     static constexpr int32_t kUnderpromotionPriority = -2'000'000;
 
-    static constexpr std::array<int32_t, kPieceSize> kVictimPriority{ 100, 320, 320, 500, 900, 10000 };
-
     struct ScoreEntry {
       int32_t score;
       int16_t see;
     };
+
+    template <bool CopySee>
+    void insertionSort(size_t begin, size_t end) noexcept {
+      for (size_t i = begin + 1; i < end; ++i) {
+        const Move keyMove = moves_[i];
+        const auto keyScore = scores_[i];
+        size_t j = i;
+        while (j > begin && scores_[j - 1].score < keyScore.score) {
+          moves_[j] = moves_[j - 1];
+          if constexpr (CopySee) {
+            scores_[j] = scores_[j - 1];
+          } else {
+            scores_[j].score = scores_[j - 1].score;
+          }
+          --j;
+        }
+        moves_[j] = keyMove;
+        if constexpr (CopySee) {
+          scores_[j] = keyScore;
+        } else {
+          scores_[j].score = keyScore.score;
+        }
+      }
+    }
 
     template <NodeMeta meta>
     int32_t scoreViolent(const BoardState& state, Move m, int32_t see) const noexcept {
@@ -52,7 +75,8 @@ namespace bb::searching {
       if (promo != NoPiece) {
         return kUnderpromotionPriority + static_cast<int32_t>(promo);
       }
-      if (see < kSeeMargin) {
+      const int32_t seeMargin = meta.isInternal() ? config_.goodCaptureSeeMargin : 0;
+      if (see < seeMargin) {
         return kBadViolentPriority + see;
       }
       constexpr Side enemy = getOtherSide(meta.side);
@@ -62,6 +86,7 @@ namespace bb::searching {
     }
 
     const HistoryHeuristics& historyHeuristics_;
+    const NegamaxSearchConfig& config_;
     size_t current_ = 0;
     size_t goodViolentEnd_ = 0;
     size_t badViolentBegin_ = 0;
@@ -74,6 +99,29 @@ namespace bb::searching {
     ScoreEntry scores_[MoveList{}.capacity()];
 
   public:
+    // Node-invariant board context hoisted out of per-move SEE evaluations.
+    struct SeeContext {
+      std::array<Square, kSideSize> kingSq;
+      std::array<Bitboard, kSideSize> pinned;
+      Bitboard bothOccupancy;
+
+      static constexpr SeeContext build(const BoardState& state) noexcept {
+        const std::array<Bitboard, kSideSize> occ = { state.getOccupancy(White), state.getOccupancy(Black) };
+        const std::array<Square, kSideSize> kings = {
+          peekPiece(state.getPieces(White, King)),
+          peekPiece(state.getPieces(Black, King))
+        };
+        return SeeContext{
+          .kingSq = kings,
+          .pinned = {
+            state.getPinnedMask<White>(kings[White], occ),
+            state.getPinnedMask<Black>(kings[Black], occ)
+          },
+          .bothOccupancy = occ[White] | occ[Black]
+        };
+      }
+    };
+
     struct PickResult {
       enum class Category : uint8_t { TTMove, GoodViolent, Killer, Quiet, BadViolent };
 
@@ -87,11 +135,11 @@ namespace bb::searching {
     };
 
     template <Side ally>
-    static int32_t staticExchangeEvaluation(const BoardState& state, Move move) noexcept {
+    static int32_t staticExchangeEvaluation(const BoardState& state, Move move, const SeeContext& ctx,
+                                            const std::array<int32_t, kPieceSize>& pieceValues) noexcept {
       constexpr Side enemy = getOtherSide(ally);
       const Square square = move.to();
-      const std::array<Bitboard, kSideSize> sideOccupancy = { state.getOccupancy(White), state.getOccupancy(Black) };
-      Bitboard occupancy = moveSquare(sideOccupancy[White] | sideOccupancy[Black], move.from(), square);
+      Bitboard occupancy = moveSquare(ctx.bothOccupancy, move.from(), square);
       if (move.isEnpassant()) {
         occupancy = unsetSquare(occupancy, ally == White ? squareDown(square) : squareUp(square));
       }
@@ -105,8 +153,8 @@ namespace bb::searching {
       const std::array<Bitboard, kSideSize> pawnAttacks = { getAttack<Pawn, Black>(square), getAttack<Pawn, White>(square) };
       const Bitboard knightAttacks = getAttack<Knight>(square);
       const Bitboard kingAttacks   = getAttack<King>(square);
-      const std::array<Square, kSideSize> kingSq = { peekPiece(state.getPieces(White, King)), peekPiece(state.getPieces(Black, King)) };
-      const std::array<Bitboard, kSideSize> pinned = { state.getPinnedMask<White>(kingSq[White], sideOccupancy), state.getPinnedMask<Black>(kingSq[Black], sideOccupancy) };
+      const auto& kingSq = ctx.kingSq;
+      const auto& pinned = ctx.pinned;
 
       auto popLVA = [&](Side side) -> Piece {
         // Cache slider ray lookups for this ply so Queen reuses Bishop and Rook rays
@@ -157,9 +205,9 @@ namespace bb::searching {
       };
 
       // https://chess.stackexchange.com/questions/44853/whats-the-maximum-number-of-pieces-attacking-a-single-square
-      const int32_t promoGain = promotion == NoPiece ? 0 : (kVictimPriority[promotion] - kVictimPriority[Pawn]);
+      const int32_t promoGain = promotion == NoPiece ? 0 : (pieceValues[promotion] - pieceValues[Pawn]);
       SmallVec<int32_t, 32> gains;
-      gains.push((victim == NoPiece ? 0 : kVictimPriority[victim]) + promoGain);
+      gains.push((victim == NoPiece ? 0 : pieceValues[victim]) + promoGain);
       Piece exchangedPiece = attacker;
       Side side = enemy;
 
@@ -168,7 +216,7 @@ namespace bb::searching {
         if (nextAttacker == NoPiece) {
           break;
         }
-        gains.push(kVictimPriority[exchangedPiece]);
+        gains.push(pieceValues[exchangedPiece]);
         if (exchangedPiece == King) {
           break;
         }
@@ -183,8 +231,9 @@ namespace bb::searching {
       return gains.front() - reply;
     }
 
-    explicit StagedMovePicker(int ply, Move prev1, Move prev2, const HistoryHeuristics& historyHeuristics) noexcept
-      : historyHeuristics_(historyHeuristics), ply_(ply), prev1_(prev1), prev2_(prev2) {}
+    explicit StagedMovePicker(int ply, Move prev1, Move prev2, const HistoryHeuristics& historyHeuristics,
+                              const NegamaxSearchConfig& config) noexcept
+      : historyHeuristics_(historyHeuristics), config_(config), ply_(ply), prev1_(prev1), prev2_(prev2) {}
 
     MoveList& moves() noexcept { return moves_; }
 
@@ -212,7 +261,7 @@ namespace bb::searching {
     }
 
     template <NodeMeta meta>
-    PickResult pick(Move ttMove, const BoardState& state) noexcept {
+    PickResult pick(Move ttMove, const BoardState& state, bool inCheck) noexcept {
       assert((stage_ == Stage::TTMove && ttMove) || current_ < moves_.size());
       auto pickKiller = [&](Move killer) noexcept -> bool {
         if (killer) {
@@ -258,10 +307,14 @@ namespace bb::searching {
             size_t scan = current_;
             size_t badViolentBegin = totalMoves;
 
+            std::optional<SeeContext> seeCtx;
             while (scan < badViolentBegin) {
               const Move m = moves_[scan];
               if (m.isViolentMove()) {
-                const int32_t see = staticExchangeEvaluation<meta.side>(state, m);
+                if (!seeCtx) {
+                  seeCtx.emplace(SeeContext::build(state));
+                }
+                const int32_t see = staticExchangeEvaluation<meta.side>(state, m, *seeCtx, config_.seePieceValues);
                 const int32_t score = scoreViolent<meta>(state, m, see);
                 if (score >= 0) {
                   moves_[scan] = moves_[front];
@@ -284,32 +337,8 @@ namespace bb::searching {
             badViolentBegin_ = badViolentBegin;
 
             // Sort good violent moves [current_, goodViolentEnd_) by score descending.
-            for (size_t i = current_ + 1; i < goodViolentEnd_; ++i) {
-              const Move keyMove = moves_[i];
-              const auto keyScore = scores_[i];
-              size_t j = i;
-              while (j > current_ && scores_[j - 1].score < keyScore.score) {
-                moves_[j] = moves_[j - 1];
-                scores_[j] = scores_[j - 1];
-                --j;
-              }
-              moves_[j] = keyMove;
-              scores_[j] = keyScore;
-            }
-
-            // Sort bad violent moves [badViolentBegin_, totalMoves) by score descending.
-            for (size_t i = badViolentBegin_ + 1; i < totalMoves; ++i) {
-              const Move keyMove = moves_[i];
-              const auto keyScore = scores_[i];
-              size_t j = i;
-              while (j > badViolentBegin_ && scores_[j - 1].score < keyScore.score) {
-                moves_[j] = moves_[j - 1];
-                scores_[j] = scores_[j - 1];
-                --j;
-              }
-              moves_[j] = keyMove;
-              scores_[j] = keyScore;
-            }
+            // Bad violent sorting is deferred to Stage::SortBadViolent so early cutoffs and QSearch skip it.
+            insertionSort<true>(current_, goodViolentEnd_);
           } else {
             goodViolentEnd_ = current_;
             badViolentBegin_ = current_;
@@ -358,18 +387,7 @@ namespace bb::searching {
               scores_[i].score = historyHeuristics_.getQuietScore<meta.side>(moves_[i], prev1_, prev2_);
             }
 
-            for (size_t i = current_ + 1; i < badViolentBegin_; ++i) {
-              const Move keyMove = moves_[i];
-              const int32_t keyScore = scores_[i].score;
-              size_t j = i;
-              while (j > current_ && scores_[j - 1].score < keyScore) {
-                moves_[j] = moves_[j - 1];
-                scores_[j].score = scores_[j - 1].score;
-                --j;
-              }
-              moves_[j] = keyMove;
-              scores_[j].score = keyScore;
-            }
+            insertionSort<false>(current_, badViolentBegin_);
           } else if (n == 1) {
             scores_[current_].score = historyHeuristics_.getQuietScore<meta.side>(moves_[current_], prev1_, prev2_);
           }
@@ -381,7 +399,17 @@ namespace bb::searching {
             const size_t idx = current_++;
             return { moves_[idx], scores_[idx].score, PickResult::Category::Quiet };
           }
+          stage_ = Stage::SortBadViolent;
+          [[fallthrough]];
+        }
+
+        case Stage::SortBadViolent: {
           stage_ = Stage::BadViolent;
+          if constexpr (meta.isInternal()) {
+            insertionSort<true>(badViolentBegin_, moves_.size());
+          } else if (inCheck) {
+            insertionSort<true>(badViolentBegin_, moves_.size());
+          }
           [[fallthrough]];
         }
 

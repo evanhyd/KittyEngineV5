@@ -1020,8 +1020,9 @@ TEST(SearchConfigYaml, SerializesDefaultConfigToStream) {
   EXPECT_NE(yaml.find("improving_threshold: " + std::to_string(config.improvingThreshold)), std::string::npos);
   EXPECT_NE(yaml.find("reverse_futility_pruning:"), std::string::npos);
   EXPECT_NE(yaml.find("null_move_pruning:"), std::string::npos);
-  EXPECT_NE(yaml.find("late_move_reductions:"), std::string::npos);
-  EXPECT_NE(yaml.find("internal_iterative_deepening:"), std::string::npos);
+  EXPECT_NE(yaml.find("move_ordering:"), std::string::npos);
+  EXPECT_NE(yaml.find("late_move_reduction:"), std::string::npos);
+  EXPECT_NE(yaml.find("internal_iterative_reduction:"), std::string::npos);
   EXPECT_NE(yaml.find("singular_extension:"), std::string::npos);
 }
 
@@ -1043,11 +1044,14 @@ null_move_pruning:
   eval_divisor: 250
   max_eval_bonus: 3
 
-internal_iterative_deepening:
+internal_iterative_reduction:
   depth: 4
 
 singular_extension:
   double_margin: 30
+
+move_ordering:
+  good_capture_see_margin: -100
 
 history_heuristics:
   pawn_correction_weight: 0.75
@@ -1065,8 +1069,9 @@ history_heuristics:
   EXPECT_EQ(config.nullMoveDepthDivisor, 5);
   EXPECT_EQ(config.nullMoveEvalDivisor, 250);
   EXPECT_EQ(config.nullMoveMaxEvalBonus, 3);
-  EXPECT_EQ(config.internalIterativeDeepeningDepth, 4);
+  EXPECT_EQ(config.internalIterativeReductionDepth, 4);
   EXPECT_EQ(config.singularExtensionDoubleMargin, 30);
+  EXPECT_EQ(config.goodCaptureSeeMargin, -100);
   EXPECT_DOUBLE_EQ(config.pawnCorrectionWeight, 0.75);
 
   std::ostringstream os1;
@@ -1282,7 +1287,7 @@ TEST(InternalIterativeDeepening, ReducesSearchTreeWhenNoTTMovePresent) {
 
   // Search with IID active at depth 4
   auto configWithIid = testing_support::makeTestSearchConfig();
-  configWithIid.internalIterativeDeepeningDepth = 4;
+  configWithIid.internalIterativeReductionDepth = 4;
   searching::NegamaxSearchPolicy searchWithIid{
     evaluation::HandCraftEvaluationPolicy{},
     configWithIid,
@@ -1292,7 +1297,7 @@ TEST(InternalIterativeDeepening, ReducesSearchTreeWhenNoTTMovePresent) {
 
   // Search with IID effectively disabled (depth 99)
   auto configNoIid = testing_support::makeTestSearchConfig();
-  configNoIid.internalIterativeDeepeningDepth = 99;
+  configNoIid.internalIterativeReductionDepth = 99;
   searching::NegamaxSearchPolicy searchNoIid{
     evaluation::HandCraftEvaluationPolicy{},
     configNoIid,

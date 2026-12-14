@@ -78,16 +78,18 @@ namespace bb {
       if (!slot.isValid()) {
         return -1000;
       }
-      const int ageDiff = static_cast<int>(currentAge_ - slot.age);
+      const int ageDiff = currentAge_ - slot.age;
       const int pvAndExactBonus = (slot.isPV ? 4 : 0) + (slot.isExact() ? 1 : 0);
       return slot.depth + pvAndExactBonus - 4 * ageDiff;
     }
 
     void updateSlot(Entry& slot, const Entry& entry) noexcept {
-      if ((entry.isExact() && !slot.isExact()) || (entry.isPV && !slot.isPV) || (entry.depth > slot.depth)) {
+      const int ageDiff = currentAge_ - slot.age;
+      if ((entry.isExact() && !slot.isExact()) || (entry.isPV && !slot.isPV) || (entry.depth > slot.depth - 4 * ageDiff)) {
         slot.score = entry.score;
         slot.depth = entry.depth;
         slot.scoreType = entry.scoreType;
+        slot.age = currentAge_;
         if (entry.bestMove) {
           slot.bestMove = entry.bestMove;
         }
@@ -101,7 +103,6 @@ namespace bb {
       }
       slot.inCheck = entry.inCheck;
       slot.isPV |= entry.isPV;
-      slot.age = currentAge_;
     }
 
   public:
@@ -120,6 +121,10 @@ namespace bb {
 
     void age() noexcept {
       ++currentAge_;
+    }
+
+    [[nodiscard]] uint16_t getAge() const noexcept {
+      return currentAge_;
     }
 
     void prefetch(ZobristHash::Hash key) noexcept {

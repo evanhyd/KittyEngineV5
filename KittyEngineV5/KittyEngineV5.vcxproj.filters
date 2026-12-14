@@ -96,9 +96,6 @@
     <ClInclude Include="nnue_serializer.h">
       <Filter>NNUE</Filter>
     </ClInclude>
-    <ClInclude Include="nnue_matrix.h">
-      <Filter>NNUE</Filter>
-    </ClInclude>
     <ClInclude Include="nnue_layer.h">
       <Filter>NNUE</Filter>
     </ClInclude>

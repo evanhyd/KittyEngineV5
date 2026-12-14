@@ -51,24 +51,26 @@ namespace bb::evaluation {
       return static_cast<Square>(square ^ kRankFlipMask);
     }
 
-    static constexpr uint32_t kingFlipMask(Side perspective, Square kingSquare) noexcept {
-      const Square orientedKing = orient(perspective, kingSquare);
-      return ((orientedKing & kFileMask) > kFoldCutoffFile) ? kHorizontalFlipMask : 0;
-    }
+    struct KingContext {
+      uint8_t bucket;
+      uint8_t flipMask;
+      uint32_t base;
+    };
 
-    static constexpr uint32_t kingIndex(Side perspective, Square kingSquare) noexcept {
+    static constexpr KingContext kingContext(Side perspective, Square kingSquare) noexcept {
       const Square orientedKing = orient(perspective, kingSquare);
       const uint32_t flipMask = ((orientedKing & kFileMask) > kFoldCutoffFile) ? kHorizontalFlipMask : 0;
       const Square foldedKing = static_cast<Square>(orientedKing ^ flipMask);
       const uint32_t foldedIdx = ((foldedKing >> kRankShift) * kFoldedFiles) + (foldedKing & kFileMask);
-      return kKingBuckets[foldedIdx];
+      const uint8_t bucket = kKingBuckets[foldedIdx];
+      return {
+        .bucket = bucket,
+        .flipMask = static_cast<uint8_t>(flipMask),
+        .base = static_cast<uint32_t>(bucket) * kKingPlaneStride
+      };
     }
 
-    static constexpr uint32_t kingBase(Side perspective, Square kingSquare) noexcept {
-      return kingIndex(perspective, kingSquare) * kKingPlaneStride;
-    }
-
-    static constexpr uint32_t pieceOffset(Side perspective, Side pieceSide, Piece piece, Square pieceSquare, uint32_t flipMask = 0) noexcept {
+    static constexpr uint32_t pieceOffset(Side perspective, Side pieceSide, Piece piece, Square pieceSquare, uint32_t flipMask) noexcept {
       const uint32_t relativeSide = pieceSide ^ perspective;
       const Square orientedPiece = orient(perspective, pieceSquare);
       const Square flippedPiece = static_cast<Square>(orientedPiece ^ flipMask);
@@ -77,8 +79,8 @@ namespace bb::evaluation {
     }
 
     static constexpr uint32_t pieceIndex(Side perspective, Side pieceSide, Piece piece, Square kingSquare, Square pieceSquare) noexcept {
-      const uint32_t flipMask = kingFlipMask(perspective, kingSquare);
-      return kingBase(perspective, kingSquare) + pieceOffset(perspective, pieceSide, piece, pieceSquare, flipMask);
+      const KingContext ctx = kingContext(perspective, kingSquare);
+      return ctx.base + pieceOffset(perspective, pieceSide, piece, pieceSquare, ctx.flipMask);
     }
 
     static Square kingSquare(const BoardState& state, Side perspective) noexcept {
@@ -93,15 +95,14 @@ namespace bb::evaluation {
 
     static FeatureList encode(const BoardState& state, Side perspective, Square kingSquare) {
       FeatureList features;
-      const uint32_t flipMask = kingFlipMask(perspective, kingSquare);
-      const uint32_t kBase = kingBase(perspective, kingSquare);
+      const KingContext ctx = kingContext(perspective, kingSquare);
       for (Side relativeSide = White; relativeSide <= Black; ++relativeSide) {
         const Side pieceSide = perspective ^ relativeSide;
         for (Piece piece = Pawn; piece <= King; ++piece) {
           for (Bitboard pieces = state.getPieces(pieceSide, piece);
                pieces != 0;
                pieces = popPiece(pieces)) {
-            features.push(kBase + pieceOffset(perspective, pieceSide, piece, peekPiece(pieces), flipMask));
+            features.push(ctx.base + pieceOffset(perspective, pieceSide, piece, peekPiece(pieces), ctx.flipMask));
           }
         }
       }
@@ -149,10 +150,10 @@ namespace bb::evaluation {
     SmallVec<PieceChange, kHistoryCapacity> history_;
     size_t stackSize_ = 0;
 
-    void refreshFromFinny(const BoardState& state, Side perspective, uint8_t kingBucket, uint8_t flipMask,
-                          uint32_t kingBase, int16_t* dst) noexcept {
-      const size_t flipIdx = (flipMask != 0) ? 1u : 0u;
-      FinnyEntry& entry = runtime_->finny[perspective][kingBucket][flipIdx];
+    void refreshFromFinny(const BoardState& state, Side perspective, const NnueLayout::KingContext& ctx,
+                          int16_t* dst) noexcept {
+      const size_t flipIdx = (ctx.flipMask != 0) ? 1u : 0u;
+      FinnyEntry& entry = runtime_->finny[perspective][ctx.bucket][flipIdx];
       const auto& ft = model_->featureTransformer();
 
       if (!entry.initialized) [[unlikely]] {
@@ -162,7 +163,7 @@ namespace bb::evaluation {
             const Bitboard bb = state.getPieces(side, piece);
             entry.pieces[side][piece] = bb;
             for (Bitboard bits = bb; bits != 0; bits = popPiece(bits)) {
-              features.push(kingBase + NnueLayout::pieceOffset(perspective, side, piece, peekPiece(bits), flipMask));
+              features.push(ctx.base + NnueLayout::pieceOffset(perspective, side, piece, peekPiece(bits), ctx.flipMask));
             }
           }
         }
@@ -180,10 +181,10 @@ namespace bb::evaluation {
             }
             entry.pieces[side][piece] = newBB;
             for (Bitboard removed = oldBB & ~newBB; removed != 0; removed = popPiece(removed)) {
-              subs.push(kingBase + NnueLayout::pieceOffset(perspective, side, piece, peekPiece(removed), flipMask));
+              subs.push(ctx.base + NnueLayout::pieceOffset(perspective, side, piece, peekPiece(removed), ctx.flipMask));
             }
             for (Bitboard added = newBB & ~oldBB; added != 0; added = popPiece(added)) {
-              adds.push(kingBase + NnueLayout::pieceOffset(perspective, side, piece, peekPiece(added), flipMask));
+              adds.push(ctx.base + NnueLayout::pieceOffset(perspective, side, piece, peekPiece(added), ctx.flipMask));
             }
           }
         }
@@ -261,20 +262,17 @@ namespace bb::evaluation {
       const auto& ft = model_->featureTransformer();
 
       for (Side perspective = White; perspective <= Black; ++perspective) {
-        const Square kingSq = NnueLayout::kingSquare(state, perspective);
-        const uint8_t kingBucket = static_cast<uint8_t>(NnueLayout::kingIndex(perspective, kingSq));
-        const uint8_t flipMask = static_cast<uint8_t>(NnueLayout::kingFlipMask(perspective, kingSq));
-        const uint32_t kingBase = static_cast<uint32_t>(kingBucket) * NnueLayout::kKingPlaneStride;
+        const NnueLayout::KingContext ctx = NnueLayout::kingContext(perspective, NnueLayout::kingSquare(state, perspective));
 
         const bool canIncremental = hasPrev
-          && prev->kingBuckets[perspective] == kingBucket
-          && prev->flipMasks[perspective] == flipMask;
+          && prev->kingBuckets[perspective] == ctx.bucket
+          && prev->flipMasks[perspective] == ctx.flipMask;
 
-        cur.kingBuckets[perspective] = kingBucket;
-        cur.flipMasks[perspective] = flipMask;
+        cur.kingBuckets[perspective] = ctx.bucket;
+        cur.flipMasks[perspective] = ctx.flipMask;
 
         if (!canIncremental) [[unlikely]] {
-          refreshFromFinny(state, perspective, kingBucket, flipMask, kingBase, cur.acc[perspective].data());
+          refreshFromFinny(state, perspective, ctx, cur.acc[perspective].data());
           continue;
         }
 
@@ -285,11 +283,11 @@ namespace bb::evaluation {
         if (pendingCount == kQuietMovePieceChanges && !history_[firstPending].add && history_[firstPending + 1].add) {
           const auto& removedChange = history_[firstPending];
           const auto& addedChange = history_[firstPending + 1];
-          const uint32_t subIndex = kingBase + NnueLayout::pieceOffset(
-            perspective, removedChange.side, removedChange.piece, removedChange.square, flipMask);
-          const uint32_t addIndex = kingBase + NnueLayout::pieceOffset(
-            perspective, addedChange.side, addedChange.piece, addedChange.square, flipMask);
-          ft.copyAndUpdatePair(srcAcc, dstAcc, subIndex, addIndex);
+          const uint32_t subIndex = ctx.base + NnueLayout::pieceOffset(
+            perspective, removedChange.side, removedChange.piece, removedChange.square, ctx.flipMask);
+          const uint32_t addIndex = ctx.base + NnueLayout::pieceOffset(
+            perspective, addedChange.side, addedChange.piece, addedChange.square, ctx.flipMask);
+          ft.copyAndUpdate<1, 1>(srcAcc, dstAcc, {subIndex}, {addIndex});
         } else if (pendingCount == kCaptureMovePieceChanges &&
                    !history_[firstPending].add &&
                    !history_[firstPending + 1].add &&
@@ -298,20 +296,20 @@ namespace bb::evaluation {
           const auto& sub0 = history_[firstPending];
           const auto& sub1 = history_[firstPending + 1];
           const auto& add0 = history_[firstPending + 2];
-          const uint32_t subIndex0 = kingBase + NnueLayout::pieceOffset(
-            perspective, sub0.side, sub0.piece, sub0.square, flipMask);
-          const uint32_t subIndex1 = kingBase + NnueLayout::pieceOffset(
-            perspective, sub1.side, sub1.piece, sub1.square, flipMask);
-          const uint32_t addIndex = kingBase + NnueLayout::pieceOffset(
-            perspective, add0.side, add0.piece, add0.square, flipMask);
-          ft.copyAndUpdateCapture(srcAcc, dstAcc, subIndex0, subIndex1, addIndex);
+          const uint32_t subIndex0 = ctx.base + NnueLayout::pieceOffset(
+            perspective, sub0.side, sub0.piece, sub0.square, ctx.flipMask);
+          const uint32_t subIndex1 = ctx.base + NnueLayout::pieceOffset(
+            perspective, sub1.side, sub1.piece, sub1.square, ctx.flipMask);
+          const uint32_t addIndex = ctx.base + NnueLayout::pieceOffset(
+            perspective, add0.side, add0.piece, add0.square, ctx.flipMask);
+          ft.copyAndUpdate<2, 1>(srcAcc, dstAcc, {subIndex0, subIndex1}, {addIndex});
         } else {
           SmallVec<uint32_t, kHistoryCapacity> subs;
           SmallVec<uint32_t, kHistoryCapacity> adds;
           for (size_t i = firstPending; i < history_.size(); ++i) {
             const PieceChange& change = history_[i];
-            const uint32_t index = kingBase + NnueLayout::pieceOffset(
-              perspective, change.side, change.piece, change.square, flipMask);
+            const uint32_t index = ctx.base + NnueLayout::pieceOffset(
+              perspective, change.side, change.piece, change.square, ctx.flipMask);
             if (change.add) {
               adds.push(index);
             } else {

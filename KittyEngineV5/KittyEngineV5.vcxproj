@@ -189,7 +189,6 @@
     <ClInclude Include="node_meta.h" />
     <ClInclude Include="noop_evaluation_policy.h" />
     <ClInclude Include="nnue_math.h" />
-    <ClInclude Include="nnue_matrix.h" />
     <ClInclude Include="nnue_layer.h" />
     <ClInclude Include="nnue_mlp.h" />
     <ClInclude Include="nnue_serializer.h" />

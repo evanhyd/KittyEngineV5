@@ -38,6 +38,15 @@ futility_pruning:
   base: 0
   improving_bonus: 20
 
+move_ordering:
+  good_capture_see_margin: 0
+
+see_piece_values:
+  knight: 300
+  bishop: 300
+  rook: 500
+  queen: 900
+
 see_pruning:
   multiplier: -100
   base: 0
@@ -46,13 +55,13 @@ late_move_pruning:
   multiplier: 2
   base: 6
 
-late_move_reductions:
+late_move_reduction:
   base: 0.7844
   divisor: 2.69
   history_k: 0.001
   history_b: 0.0
 
-internal_iterative_deepening:
+internal_iterative_reduction:
   depth: 4
 
 singular_extension:

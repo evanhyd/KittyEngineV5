@@ -240,6 +240,16 @@ namespace bb {
     }
 
     template <Side ally>
+    constexpr bool isSquareAttackedByEnemy(Square sq, Bitboard occupancy) const noexcept {
+      constexpr Side enemy = getOtherSide(ally);
+      return ((getAttack<Pawn, ally>(sq) & bitboards_[enemy][Pawn]) ||
+              (getAttack<Knight>(sq) & bitboards_[enemy][Knight]) ||
+              (getAttack<King>(sq) & bitboards_[enemy][King]) ||
+              (getAttack<Bishop>(sq, occupancy) & (bitboards_[enemy][Bishop] | bitboards_[enemy][Queen])) ||
+              (getAttack<Rook>(sq, occupancy) & (bitboards_[enemy][Rook] | bitboards_[enemy][Queen])));
+    }
+
+    template <Side ally>
     constexpr bool isInCheck() const noexcept {
       constexpr Side enemy = getOtherSide(ally);
       const Square kingSq = peekPiece(bitboards_[ally][King]);
@@ -326,17 +336,18 @@ namespace bb {
       }
 
       // King Moves
-      const Bitboard attackedMask = getAttackedMask<ally>(bothOccupancy);
-
-      // King Walk
       if constexpr (violentOnly) {
-        for (Bitboard bb = getAttack<King>(kingSq) & occupancy[enemy] & ~attackedMask;
-             bb;
-             bb = popPiece(bb)) {
-          const Square dest = peekPiece(bb);
-          moves.push(Move(kingSq, dest, King, NoPiece, Move::kCaptureFlag));
+        if (Bitboard kingCaptures = getAttack<King>(kingSq) & occupancy[enemy]) {
+          const Bitboard occWithoutKing = bothOccupancy & ~bitboards_[ally][King];
+          for (; kingCaptures; kingCaptures = popPiece(kingCaptures)) {
+            const Square dest = peekPiece(kingCaptures);
+            if (!isSquareAttackedByEnemy<ally>(dest, occWithoutKing)) {
+              moves.push(Move(kingSq, dest, King, NoPiece, Move::kCaptureFlag));
+            }
+          }
         }
       } else {
+        const Bitboard attackedMask = getAttackedMask<ally>(bothOccupancy);
         for (Bitboard bb = getAttack<King>(kingSq) & ~occupancy[ally] & ~attackedMask;
              bb;
              bb = popPiece(bb)) {

@@ -45,11 +45,12 @@ namespace nnue {
     [[nodiscard]] int32_t evaluate(const int16_t* stmAcc, const int16_t* ntmAcc, uint32_t bucket) const noexcept {
       bucket = std::min<uint32_t>(bucket, static_cast<uint32_t>(kOutputBuckets - 1));
       alignas(32) std::array<uint8_t, kPairwiseSize> pairwise;
+      alignas(32) std::array<uint8_t, kPairwiseSize / 4 + 8> nnzIndices;
       alignas(16) std::array<uint8_t, kHidden1Size> h1;
       alignas(32) std::array<uint8_t, kHidden2Size> h2;
 
-      pairwiseCReLU<kAccumulatorSize>(stmAcc, ntmAcc, pairwise.data());
-      l1_.evaluate(pairwise.data(), bucket, h1.data());
+      const size_t nnzCount = pairwiseCReLU<kAccumulatorSize>(stmAcc, ntmAcc, pairwise.data(), nnzIndices.data());
+      l1_.evaluate(pairwise.data(), {nnzIndices.data(), nnzCount}, bucket, h1.data());
       l2_.evaluate(h1.data(), bucket, h2.data());
       return output_.evaluate(h2.data(), bucket);
     }

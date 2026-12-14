@@ -1,8 +1,8 @@
 #pragma once
-#include "nnue_matrix.h"
 #include "nnue_math.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <immintrin.h>
@@ -47,16 +47,39 @@ namespace nnue {
       const __m256i p16 = _mm256_permute4x64_epi64(_mm256_packus_epi32(act0, act1), kPackPermute);
       return _mm_packus_epi16(_mm256_castsi256_si128(p16), _mm256_extracti128_si256(p16, 1));
     }
+
+    // 256-entry LUT mapping an 8-bit non-zero 4-byte chunk mask to packed uint8_t lane offsets [0..7].
+    // Fits in 2 KB (32 L1D cache lines).
+    alignas(32) inline constexpr auto kNnzOffsetTable = []() consteval {
+      std::array<std::array<uint8_t, 8>, 256> table{};
+      for (uint32_t mask = 0; mask < 256; ++mask) {
+        size_t count = 0;
+        for (uint32_t bit = 0; bit < 8; ++bit) {
+          if (mask & (1u << bit)) {
+            table[mask][count++] = static_cast<uint8_t>(bit);
+          }
+        }
+      }
+      return table;
+    }();
   }
 
-  // Fused Pairwise CReLU: clamps each int16_t accumulator half to [0, 255], multiplies pairs,
-  // right-shifts by 9 (yielding [0, 127]), and packs STM || NTM into uint8_t[accumSize].
+  // Fused Pairwise CReLU + NNZ chunk index extraction: clamps each int16_t accumulator half to [0, 255],
+  // multiplies pairs, right-shifts by 9 (yielding [0, 127]), packs STM || NTM into uint8_t[accumSize],
+  // and writes the indices of all non-zero 4-byte chunks into nnzOut (must have capacity >= accumSize/4 + 8).
   template <size_t accumSize>
-  inline void pairwiseCReLU(const int16_t* stmAcc, const int16_t* ntmAcc, uint8_t* out) noexcept {
+  [[nodiscard]] inline size_t pairwiseCReLU(const int16_t* stmAcc, const int16_t* ntmAcc,
+                                            uint8_t* out, uint8_t* nnzOut) noexcept {
     static_assert(accumSize % 64 == 0, "pairwiseCReLU requires accumSize to be a multiple of 64");
+    static_assert(accumSize / 4 <= 255, "uint8_t NNZ chunk indices require at most 255 chunks");
     constexpr size_t kHalf = accumSize / 2;
+    constexpr size_t kChunksPerVec = internal::kInt8PerBlock / 4; // 8 four-byte chunks per 256-bit vector
     const __m256i zero = _mm256_setzero_si256();
     const __m256i qaVec = _mm256_set1_epi16(internal::kQA);
+    const __m128i chunkStep = _mm_set1_epi8(static_cast<char>(kChunksPerVec));
+
+    uint8_t* nnzPtr = nnzOut;
+    __m128i chunkBase = _mm_setzero_si128();
 
     auto runHalf = [&](const int16_t* acc, uint8_t* dst) noexcept {
       for (size_t i = 0; i < kHalf; i += 2 * internal::kInt16PerBlock) {
@@ -72,11 +95,21 @@ namespace nnue {
 
         const __m256i packed = _mm256_permute4x64_epi64(_mm256_packus_epi16(p0, p1), internal::kPackPermute);
         internal::storeVec(&dst[i], packed);
+
+        // Every byte in packed is in [0, 127], so bit 31 of each 32-bit lane is 0; lane != 0 <=> signed lane > 0.
+        const uint32_t nnzMask = static_cast<uint32_t>(
+          _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(packed, zero))));
+        const __m128i offsets = _mm_loadl_epi64(
+          reinterpret_cast<const __m128i*>(internal::kNnzOffsetTable[nnzMask].data()));
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(nnzPtr), _mm_add_epi8(chunkBase, offsets));
+        nnzPtr += std::popcount(nnzMask);
+        chunkBase = _mm_add_epi8(chunkBase, chunkStep);
       }
     };
 
     runHalf(stmAcc, out);
     runHalf(ntmAcc, out + kHalf);
+    return static_cast<size_t>(nnzPtr - nnzOut);
   }
 
   // Stateless AVX2 feature transformer (QA = 255) for ply-indexed accumulator stacks and Finny tables.
@@ -87,7 +120,11 @@ namespace nnue {
     static_assert(kBlockSize % 8 == 0, "FeatureTransformer requires block size to be a multiple of 8 for register tiling");
 
     alignas(32) std::array<int16_t, neuronNum> biases_{};
-    alignas(32) Matrix<int16_t, previousNeuronNum, neuronNum> weights_{};
+    alignas(32) std::array<int16_t, previousNeuronNum * neuronNum> weights_{};
+
+    [[nodiscard]] const int16_t* weightRow(size_t row) const noexcept {
+      return weights_.data() + row * neuronNum;
+    }
 
   public:
     FeatureTransformer() = default;
@@ -146,7 +183,7 @@ namespace nnue {
         __m256i acc7 = internal::loadVec(&src[o7]);
 
         for (uint32_t subIdx : subs) {
-          const int16_t* row = &weights_(subIdx, o0);
+          const int16_t* row = weightRow(subIdx) + o0;
           acc0 = _mm256_sub_epi16(acc0, internal::loadVec(row + 0 * internal::kInt16PerBlock));
           acc1 = _mm256_sub_epi16(acc1, internal::loadVec(row + 1 * internal::kInt16PerBlock));
           acc2 = _mm256_sub_epi16(acc2, internal::loadVec(row + 2 * internal::kInt16PerBlock));
@@ -158,7 +195,7 @@ namespace nnue {
         }
 
         for (uint32_t addIdx : adds) {
-          const int16_t* row = &weights_(addIdx, o0);
+          const int16_t* row = weightRow(addIdx) + o0;
           acc0 = _mm256_add_epi16(acc0, internal::loadVec(row + 0 * internal::kInt16PerBlock));
           acc1 = _mm256_add_epi16(acc1, internal::loadVec(row + 1 * internal::kInt16PerBlock));
           acc2 = _mm256_add_epi16(acc2, internal::loadVec(row + 2 * internal::kInt16PerBlock));
@@ -184,53 +221,55 @@ namespace nnue {
       applyUpdates(biases_.data(), dst, {}, activeIndices);
     }
 
-    // Fused copy + quiet move update (1 sub + 1 add) in a single 4x-unrolled memory pass.
-    void copyAndUpdatePair(const int16_t* src, int16_t* dst, uint32_t subIndex, uint32_t addIndex) const noexcept {
-      const int16_t* wSub = &weights_(subIndex, 0);
-      const int16_t* wAdd = &weights_(addIndex, 0);
-      for (size_t i = 0; i < kBlockSize; i += 4) {
-        const size_t o0 = (i + 0) * internal::kInt16PerBlock;
-        const size_t o1 = (i + 1) * internal::kInt16PerBlock;
-        const size_t o2 = (i + 2) * internal::kInt16PerBlock;
-        const size_t o3 = (i + 3) * internal::kInt16PerBlock;
+    // Fused copy + fixed-count feature update (quiet <1,1>, capture <2,1>) in a single 4x-unrolled pass.
+    template <size_t NumSubs, size_t NumAdds>
+      requires ((NumSubs == 1 || NumSubs == 2) && NumAdds == 1)
+    void copyAndUpdate(const int16_t* src, int16_t* dst,
+                       const std::array<uint32_t, NumSubs>& subs,
+                       const std::array<uint32_t, NumAdds>& adds) const noexcept {
+      const int16_t* wSub0 = weightRow(subs[0]);
+      const int16_t* wAdd  = weightRow(adds[0]);
 
-        const __m256i d0 = _mm256_sub_epi16(internal::loadVec(wAdd + o0), internal::loadVec(wSub + o0));
-        const __m256i d1 = _mm256_sub_epi16(internal::loadVec(wAdd + o1), internal::loadVec(wSub + o1));
-        const __m256i d2 = _mm256_sub_epi16(internal::loadVec(wAdd + o2), internal::loadVec(wSub + o2));
-        const __m256i d3 = _mm256_sub_epi16(internal::loadVec(wAdd + o3), internal::loadVec(wSub + o3));
+      if constexpr (NumSubs == 1) {
+        for (size_t i = 0; i < kBlockSize; i += 4) {
+          const size_t o0 = (i + 0) * internal::kInt16PerBlock;
+          const size_t o1 = (i + 1) * internal::kInt16PerBlock;
+          const size_t o2 = (i + 2) * internal::kInt16PerBlock;
+          const size_t o3 = (i + 3) * internal::kInt16PerBlock;
 
-        internal::storeVec(&dst[o0], _mm256_add_epi16(internal::loadVec(&src[o0]), d0));
-        internal::storeVec(&dst[o1], _mm256_add_epi16(internal::loadVec(&src[o1]), d1));
-        internal::storeVec(&dst[o2], _mm256_add_epi16(internal::loadVec(&src[o2]), d2));
-        internal::storeVec(&dst[o3], _mm256_add_epi16(internal::loadVec(&src[o3]), d3));
-      }
-    }
+          const __m256i d0 = _mm256_sub_epi16(internal::loadVec(wAdd + o0), internal::loadVec(wSub0 + o0));
+          const __m256i d1 = _mm256_sub_epi16(internal::loadVec(wAdd + o1), internal::loadVec(wSub0 + o1));
+          const __m256i d2 = _mm256_sub_epi16(internal::loadVec(wAdd + o2), internal::loadVec(wSub0 + o2));
+          const __m256i d3 = _mm256_sub_epi16(internal::loadVec(wAdd + o3), internal::loadVec(wSub0 + o3));
 
-    // Fused copy + capture move update (2 subs + 1 add) in a single 4x-unrolled memory pass.
-    void copyAndUpdateCapture(const int16_t* src, int16_t* dst, uint32_t subIndex0, uint32_t subIndex1, uint32_t addIndex) const noexcept {
-      const int16_t* wSub0 = &weights_(subIndex0, 0);
-      const int16_t* wSub1 = &weights_(subIndex1, 0);
-      const int16_t* wAdd  = &weights_(addIndex, 0);
-      for (size_t i = 0; i < kBlockSize; i += 4) {
-        const size_t o0 = (i + 0) * internal::kInt16PerBlock;
-        const size_t o1 = (i + 1) * internal::kInt16PerBlock;
-        const size_t o2 = (i + 2) * internal::kInt16PerBlock;
-        const size_t o3 = (i + 3) * internal::kInt16PerBlock;
+          internal::storeVec(&dst[o0], _mm256_add_epi16(internal::loadVec(&src[o0]), d0));
+          internal::storeVec(&dst[o1], _mm256_add_epi16(internal::loadVec(&src[o1]), d1));
+          internal::storeVec(&dst[o2], _mm256_add_epi16(internal::loadVec(&src[o2]), d2));
+          internal::storeVec(&dst[o3], _mm256_add_epi16(internal::loadVec(&src[o3]), d3));
+        }
+      } else {
+        const int16_t* wSub1 = weightRow(subs[1]);
+        for (size_t i = 0; i < kBlockSize; i += 4) {
+          const size_t o0 = (i + 0) * internal::kInt16PerBlock;
+          const size_t o1 = (i + 1) * internal::kInt16PerBlock;
+          const size_t o2 = (i + 2) * internal::kInt16PerBlock;
+          const size_t o3 = (i + 3) * internal::kInt16PerBlock;
 
-        const __m256i s0 = _mm256_add_epi16(internal::loadVec(wSub0 + o0), internal::loadVec(wSub1 + o0));
-        const __m256i s1 = _mm256_add_epi16(internal::loadVec(wSub0 + o1), internal::loadVec(wSub1 + o1));
-        const __m256i s2 = _mm256_add_epi16(internal::loadVec(wSub0 + o2), internal::loadVec(wSub1 + o2));
-        const __m256i s3 = _mm256_add_epi16(internal::loadVec(wSub0 + o3), internal::loadVec(wSub1 + o3));
+          const __m256i s0 = _mm256_add_epi16(internal::loadVec(wSub0 + o0), internal::loadVec(wSub1 + o0));
+          const __m256i s1 = _mm256_add_epi16(internal::loadVec(wSub0 + o1), internal::loadVec(wSub1 + o1));
+          const __m256i s2 = _mm256_add_epi16(internal::loadVec(wSub0 + o2), internal::loadVec(wSub1 + o2));
+          const __m256i s3 = _mm256_add_epi16(internal::loadVec(wSub0 + o3), internal::loadVec(wSub1 + o3));
 
-        const __m256i d0 = _mm256_sub_epi16(internal::loadVec(wAdd + o0), s0);
-        const __m256i d1 = _mm256_sub_epi16(internal::loadVec(wAdd + o1), s1);
-        const __m256i d2 = _mm256_sub_epi16(internal::loadVec(wAdd + o2), s2);
-        const __m256i d3 = _mm256_sub_epi16(internal::loadVec(wAdd + o3), s3);
+          const __m256i d0 = _mm256_sub_epi16(internal::loadVec(wAdd + o0), s0);
+          const __m256i d1 = _mm256_sub_epi16(internal::loadVec(wAdd + o1), s1);
+          const __m256i d2 = _mm256_sub_epi16(internal::loadVec(wAdd + o2), s2);
+          const __m256i d3 = _mm256_sub_epi16(internal::loadVec(wAdd + o3), s3);
 
-        internal::storeVec(&dst[o0], _mm256_add_epi16(internal::loadVec(&src[o0]), d0));
-        internal::storeVec(&dst[o1], _mm256_add_epi16(internal::loadVec(&src[o1]), d1));
-        internal::storeVec(&dst[o2], _mm256_add_epi16(internal::loadVec(&src[o2]), d2));
-        internal::storeVec(&dst[o3], _mm256_add_epi16(internal::loadVec(&src[o3]), d3));
+          internal::storeVec(&dst[o0], _mm256_add_epi16(internal::loadVec(&src[o0]), d0));
+          internal::storeVec(&dst[o1], _mm256_add_epi16(internal::loadVec(&src[o1]), d1));
+          internal::storeVec(&dst[o2], _mm256_add_epi16(internal::loadVec(&src[o2]), d2));
+          internal::storeVec(&dst[o3], _mm256_add_epi16(internal::loadVec(&src[o3]), d3));
+        }
       }
     }
   };
@@ -263,8 +302,7 @@ namespace nnue {
       return std::span<int8_t, neuronNum * inputNum>(weights_[bucket].data(), neuronNum * inputNum);
     }
 
-    void evaluate(const uint8_t* inputs, uint32_t bucket, uint8_t* out) const noexcept {
-      constexpr size_t kNumChunks = inputNum / kChunkBytes; // 192
+    void evaluate(const uint8_t* inputs, std::span<const uint8_t> nnzIndices, uint32_t bucket, uint8_t* out) const noexcept {
       const int8_t* bWeights = weights_[bucket].data();
       const int32_t* bBiases = biases_[bucket].data();
       const auto* in32 = reinterpret_cast<const int32_t*>(inputs);
@@ -273,25 +311,46 @@ namespace nnue {
       __m256i acc0 = internal::loadVec(&bBiases[0]);
       __m256i acc1 = internal::loadVec(&bBiases[8]);
 
-      for (size_t c = 0; c < kNumChunks; c += 4) {
-        const __m256i in0 = _mm256_set1_epi32(in32[c + 0]);
-        const __m256i in1 = _mm256_set1_epi32(in32[c + 1]);
-        const __m256i in2 = _mm256_set1_epi32(in32[c + 2]);
-        const __m256i in3 = _mm256_set1_epi32(in32[c + 3]);
+      const size_t count = nnzIndices.size();
+      const uint8_t* idx = nnzIndices.data();
+      size_t i = 0;
 
-        const int8_t* w = bWeights + c * kChunkStride;
+      for (; i + 3 < count; i += 4) {
+        const size_t c0 = idx[i + 0];
+        const size_t c1 = idx[i + 1];
+        const size_t c2 = idx[i + 2];
+        const size_t c3 = idx[i + 3];
 
-        const __m256i s0a = _mm256_madd_epi16(_mm256_maddubs_epi16(in0, internal::loadVec(w + 0 * kChunkStride)), ones);
-        const __m256i s0b = _mm256_madd_epi16(_mm256_maddubs_epi16(in0, internal::loadVec(w + 0 * kChunkStride + 32)), ones);
-        const __m256i s1a = _mm256_madd_epi16(_mm256_maddubs_epi16(in1, internal::loadVec(w + 1 * kChunkStride)), ones);
-        const __m256i s1b = _mm256_madd_epi16(_mm256_maddubs_epi16(in1, internal::loadVec(w + 1 * kChunkStride + 32)), ones);
-        const __m256i s2a = _mm256_madd_epi16(_mm256_maddubs_epi16(in2, internal::loadVec(w + 2 * kChunkStride)), ones);
-        const __m256i s2b = _mm256_madd_epi16(_mm256_maddubs_epi16(in2, internal::loadVec(w + 2 * kChunkStride + 32)), ones);
-        const __m256i s3a = _mm256_madd_epi16(_mm256_maddubs_epi16(in3, internal::loadVec(w + 3 * kChunkStride)), ones);
-        const __m256i s3b = _mm256_madd_epi16(_mm256_maddubs_epi16(in3, internal::loadVec(w + 3 * kChunkStride + 32)), ones);
+        const __m256i in0 = _mm256_set1_epi32(in32[c0]);
+        const __m256i in1 = _mm256_set1_epi32(in32[c1]);
+        const __m256i in2 = _mm256_set1_epi32(in32[c2]);
+        const __m256i in3 = _mm256_set1_epi32(in32[c3]);
+
+        const int8_t* w0 = bWeights + c0 * kChunkStride;
+        const int8_t* w1 = bWeights + c1 * kChunkStride;
+        const int8_t* w2 = bWeights + c2 * kChunkStride;
+        const int8_t* w3 = bWeights + c3 * kChunkStride;
+
+        const __m256i s0a = _mm256_madd_epi16(_mm256_maddubs_epi16(in0, internal::loadVec(w0)), ones);
+        const __m256i s0b = _mm256_madd_epi16(_mm256_maddubs_epi16(in0, internal::loadVec(w0 + 32)), ones);
+        const __m256i s1a = _mm256_madd_epi16(_mm256_maddubs_epi16(in1, internal::loadVec(w1)), ones);
+        const __m256i s1b = _mm256_madd_epi16(_mm256_maddubs_epi16(in1, internal::loadVec(w1 + 32)), ones);
+        const __m256i s2a = _mm256_madd_epi16(_mm256_maddubs_epi16(in2, internal::loadVec(w2)), ones);
+        const __m256i s2b = _mm256_madd_epi16(_mm256_maddubs_epi16(in2, internal::loadVec(w2 + 32)), ones);
+        const __m256i s3a = _mm256_madd_epi16(_mm256_maddubs_epi16(in3, internal::loadVec(w3)), ones);
+        const __m256i s3b = _mm256_madd_epi16(_mm256_maddubs_epi16(in3, internal::loadVec(w3 + 32)), ones);
 
         acc0 = _mm256_add_epi32(acc0, _mm256_add_epi32(_mm256_add_epi32(s0a, s1a), _mm256_add_epi32(s2a, s3a)));
         acc1 = _mm256_add_epi32(acc1, _mm256_add_epi32(_mm256_add_epi32(s0b, s1b), _mm256_add_epi32(s2b, s3b)));
+      }
+
+      for (; i < count; ++i) {
+        const size_t c0 = idx[i];
+        const __m256i in0 = _mm256_set1_epi32(in32[c0]);
+        const int8_t* w0 = bWeights + c0 * kChunkStride;
+
+        acc0 = _mm256_add_epi32(acc0, _mm256_madd_epi16(_mm256_maddubs_epi16(in0, internal::loadVec(w0)), ones));
+        acc1 = _mm256_add_epi32(acc1, _mm256_madd_epi16(_mm256_maddubs_epi16(in0, internal::loadVec(w0 + 32)), ones));
       }
 
       const __m128i packed = internal::pack16U8(internal::activateSCReLU(acc0), internal::activateSCReLU(acc1));
