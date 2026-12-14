@@ -51,8 +51,10 @@ Options:
 - In-check, singular, double, and negative extensions.
 - In-place triangular PV table.
 - Repetition and 50-move draw detection.
+- 50-move evaluation scaling.
 - In-place staged move picker with lazy move generation (tries TT move first).
 - Static Exchange Evaluation (SEE).
+- Fast check detection.
 - History heuristics:
   - Butterfly quiet history with gravity aging
   - 1-ply continuation / refutation history
