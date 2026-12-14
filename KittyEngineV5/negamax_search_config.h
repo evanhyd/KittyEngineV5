@@ -183,14 +183,7 @@ namespace bb::searching {
         return s;
       };
 
-      auto parseInt = [](std::string_view s, auto& out) noexcept {
-        s = s.substr(0, s.find_first_of(" \t\r\n#"));
-        if (!s.empty()) {
-          std::from_chars(s.data(), s.data() + s.size(), out);
-        }
-      };
-
-      auto parseDouble = [](std::string_view s, double& out) noexcept {
+      auto parseValue = [](std::string_view s, auto& out) noexcept {
         s = s.substr(0, s.find_first_of(" \t\r\n#"));
         if (!s.empty()) {
           std::from_chars(s.data(), s.data() + s.size(), out);
@@ -239,99 +232,99 @@ namespace bb::searching {
 
         // Top-level
         if (matchesKey(section, rawKey, "aspirationwindowdivisor")) {
-          parseInt(rawVal, aspirationWindowDivisor);
+          parseValue(rawVal, aspirationWindowDivisor);
         } else if (matchesKey(section, rawKey, "aspirationwindow")) {
-          parseInt(rawVal, aspirationWindow);
+          parseValue(rawVal, aspirationWindow);
         } else if (matchesKey(section, rawKey, "improvingthreshold")) {
-          parseInt(rawVal, improvingThreshold);
+          parseValue(rawVal, improvingThreshold);
         }
         // RFP
         else if (matchesKey(section, rawKey, "reversefutilitypruningmultiplier")) {
-          parseInt(rawVal, reverseFutilityMultiplier);
+          parseValue(rawVal, reverseFutilityMultiplier);
         } else if (matchesKey(section, rawKey, "reversefutilitypruningbase")) {
-          parseInt(rawVal, reverseFutilityBase);
+          parseValue(rawVal, reverseFutilityBase);
         } else if (matchesKey(section, rawKey, "reversefutilitypruningimprovingbonus")) {
-          parseInt(rawVal, reverseFutilityImprovingBonus);
+          parseValue(rawVal, reverseFutilityImprovingBonus);
         }
         // NMP
         else if (matchesKey(section, rawKey, "nullmovepruningbase")) {
-          parseInt(rawVal, nullMoveBase);
+          parseValue(rawVal, nullMoveBase);
         } else if (matchesKey(section, rawKey, "nullmovepruningdepthdivisor")) {
-          parseInt(rawVal, nullMoveDepthDivisor);
+          parseValue(rawVal, nullMoveDepthDivisor);
         } else if (matchesKey(section, rawKey, "nullmovepruningevaldivisor")) {
-          parseInt(rawVal, nullMoveEvalDivisor);
+          parseValue(rawVal, nullMoveEvalDivisor);
         } else if (matchesKey(section, rawKey, "nullmovepruningmaxevalbonus")) {
-          parseInt(rawVal, nullMoveMaxEvalBonus);
+          parseValue(rawVal, nullMoveMaxEvalBonus);
         }
         // FP
         else if (matchesKey(section, rawKey, "futilitypruningmultiplier")) {
-          parseInt(rawVal, futilityMultiplier);
+          parseValue(rawVal, futilityMultiplier);
         } else if (matchesKey(section, rawKey, "futilitypruningbase")) {
-          parseInt(rawVal, futilityBase);
+          parseValue(rawVal, futilityBase);
         } else if (matchesKey(section, rawKey, "futilitypruningimprovingbonus")) {
-          parseInt(rawVal, futilityImprovingBonus);
+          parseValue(rawVal, futilityImprovingBonus);
         }
         // Move Ordering
         else if (matchesKey(section, rawKey, "moveorderinggoodcaptureseemargin")) {
-          parseInt(rawVal, goodCaptureSeeMargin);
+          parseValue(rawVal, goodCaptureSeeMargin);
         }
         // SEE Piece Values
         else if (matchesKey(section, rawKey, "seepiecevaluesknight")) {
-          parseInt(rawVal, seePieceValues[Knight]);
+          parseValue(rawVal, seePieceValues[Knight]);
         } else if (matchesKey(section, rawKey, "seepiecevaluesbishop")) {
-          parseInt(rawVal, seePieceValues[Bishop]);
+          parseValue(rawVal, seePieceValues[Bishop]);
         } else if (matchesKey(section, rawKey, "seepiecevaluesrook")) {
-          parseInt(rawVal, seePieceValues[Rook]);
+          parseValue(rawVal, seePieceValues[Rook]);
         } else if (matchesKey(section, rawKey, "seepiecevaluesqueen")) {
-          parseInt(rawVal, seePieceValues[Queen]);
+          parseValue(rawVal, seePieceValues[Queen]);
         }
         // SEE
         else if (matchesKey(section, rawKey, "seepruningmultiplier")) {
-          parseInt(rawVal, seePruningMultiplier);
+          parseValue(rawVal, seePruningMultiplier);
         } else if (matchesKey(section, rawKey, "seepruningbase")) {
-          parseInt(rawVal, seePruningBase);
+          parseValue(rawVal, seePruningBase);
         }
         // LMP
         else if (matchesKey(section, rawKey, "latemovepruningmultiplier")) {
-          parseInt(rawVal, lateMovePruningMultiplier);
+          parseValue(rawVal, lateMovePruningMultiplier);
         } else if (matchesKey(section, rawKey, "latemovepruningbase")) {
-          parseInt(rawVal, lateMovePruningBase);
+          parseValue(rawVal, lateMovePruningBase);
         }
         // LMR
         else if (matchesKey(section, rawKey, "latemovereductionbase")) {
-          parseDouble(rawVal, lateMoveReductionBase);
+          parseValue(rawVal, lateMoveReductionBase);
         } else if (matchesKey(section, rawKey, "latemovereductiondivisor")) {
-          parseDouble(rawVal, lateMoveReductionDivisor);
+          parseValue(rawVal, lateMoveReductionDivisor);
         } else if (matchesKey(section, rawKey, "latemovereductionhistoryk")) {
-          parseDouble(rawVal, lateMoveReductionHistoryK);
+          parseValue(rawVal, lateMoveReductionHistoryK);
         } else if (matchesKey(section, rawKey, "latemovereductionhistoryb")) {
-          parseDouble(rawVal, lateMoveReductionHistoryB);
+          parseValue(rawVal, lateMoveReductionHistoryB);
         }
         // Internal Iterative Reduction
         else if (matchesKey(section, rawKey, "internaliterativereductiondepth")) {
-          parseInt(rawVal, internalIterativeReductionDepth);
+          parseValue(rawVal, internalIterativeReductionDepth);
         }
         // Singular Extension
         else if (matchesKey(section, rawKey, "singularextensiondepth")) {
-          parseInt(rawVal, singularExtensionDepth);
+          parseValue(rawVal, singularExtensionDepth);
         } else if (matchesKey(section, rawKey, "singularextensionmultiplier")) {
-          parseInt(rawVal, singularExtensionMultiplier);
+          parseValue(rawVal, singularExtensionMultiplier);
         } else if (matchesKey(section, rawKey, "singularextensionbase")) {
-          parseInt(rawVal, singularExtensionBase);
+          parseValue(rawVal, singularExtensionBase);
         } else if (matchesKey(section, rawKey, "singularextensiondoublemargin")) {
-          parseInt(rawVal, singularExtensionDoubleMargin);
+          parseValue(rawVal, singularExtensionDoubleMargin);
         }
         // History Limits
         else if (matchesKey(section, rawKey, "historyheuristicsmaxquiethistory")) {
-          parseInt(rawVal, maxQuietHistory);
+          parseValue(rawVal, maxQuietHistory);
         } else if (matchesKey(section, rawKey, "historyheuristicsmaxrefutationhistory")) {
-          parseInt(rawVal, maxRefutationHistory);
+          parseValue(rawVal, maxRefutationHistory);
         } else if (matchesKey(section, rawKey, "historyheuristicsmaxfollowuphistory")) {
-          parseInt(rawVal, maxFollowupHistory);
+          parseValue(rawVal, maxFollowupHistory);
         } else if (matchesKey(section, rawKey, "historyheuristicsmaxcapturehistory")) {
-          parseInt(rawVal, maxCaptureHistory);
+          parseValue(rawVal, maxCaptureHistory);
         } else if (matchesKey(section, rawKey, "historyheuristicspawncorrectionweight")) {
-          parseDouble(rawVal, pawnCorrectionWeight);
+          parseValue(rawVal, pawnCorrectionWeight);
         }
       }
     }

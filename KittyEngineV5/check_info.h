@@ -4,6 +4,11 @@
 #include "move.h"
 #include <array>
 
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 26495) // checkSquares_ and discoveredCheckBlockers_ are lazily initialized on first use
+#endif
+
 namespace bb::searching {
   // Lazy per-node cache for fast O(1) check detection.
   class CheckInfo {
@@ -14,6 +19,13 @@ namespace bb::searching {
 
     constexpr bool isInitialized() const noexcept {
       return enemyKingSquare_ != NoSquare;
+    }
+
+    constexpr bool givesCastlingCheck(const BoardState& state, Square srce, Square dest) const noexcept {
+      const Square rookTo = dest > srce ? dest - 1 : dest + 1;
+      const Bitboard bothOccupancy = state.getOccupancy(White) | state.getOccupancy(Black);
+      const Bitboard occupancy = setSquare(unsetSquare(bothOccupancy, srce), dest);
+      return isSquareSet(getAttack<Rook>(enemyKingSquare_, occupancy), rookTo);
     }
 
     template <Side ally>
@@ -76,14 +88,16 @@ namespace bb::searching {
         if (!move.isCastling()) [[likely]] {
           return false;
         }
-        const Square rookTo = dest > srce ? dest - 1 : dest + 1;
-        const Bitboard bothOccupancy = state.getOccupancy(White) | state.getOccupancy(Black);
-        const Bitboard occupancy = setSquare(unsetSquare(bothOccupancy, srce), dest);
-        return isSquareSet(getAttack<Rook>(enemyKingSquare_, occupancy), rookTo);
+        return givesCastlingCheck(state, srce, dest);
       } else {
         const Piece promotion = move.getPromotedPieceType();
         if (promotion == NoPiece && !move.isEnpassant() && !move.isCastling()) [[likely]] {
           return false;
+        }
+
+        // Castling rook check.
+        if (move.isCastling()) {
+          return givesCastlingCheck(state, srce, dest);
         }
 
         const Bitboard bothOccupancy = state.getOccupancy(White) | state.getOccupancy(Black);
@@ -100,13 +114,6 @@ namespace bb::searching {
           }
         }
 
-        // Castling rook check.
-        if (move.isCastling()) {
-          const Square rookTo = dest > srce ? dest - 1 : dest + 1;
-          const Bitboard occupancy = setSquare(unsetSquare(bothOccupancy, srce), dest);
-          return isSquareSet(getAttack<Rook>(enemyKingSquare_, occupancy), rookTo);
-        }
-
         // En passant discovered check.
         const Square capturedSquare = (ally == White ? squareDown(dest) : squareUp(dest));
         const Bitboard occupancy = unsetSquare(setSquare(unsetSquare(bothOccupancy, srce), dest), capturedSquare);
@@ -117,3 +124,7 @@ namespace bb::searching {
   };
   static_assert(sizeof(CheckInfo) == 64, "CheckInfo should fit in a single cache line");
 }
+
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif

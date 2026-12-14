@@ -34,7 +34,9 @@ namespace {
   constexpr float kTestTimePercentage = 0.05f;
 
   auto makeUciSearch(int32_t aspirationWindow, size_t ttEntries = kTestTranspositionEntries) {
-    return UciSearch{evaluation::HandCraftEvaluationPolicy{}, testing_support::makeTestSearchConfig(), aspirationWindow, ttEntries};
+    auto config = testing_support::makeTestSearchConfig();
+    config.aspirationWindow = aspirationWindow;
+    return UciSearch{evaluation::HandCraftEvaluationPolicy{}, config, ttEntries};
   }
 
   struct RecordingSearchPolicy {
@@ -1291,7 +1293,6 @@ TEST(InternalIterativeDeepening, ReducesSearchTreeWhenNoTTMovePresent) {
   searching::NegamaxSearchPolicy searchWithIid{
     evaluation::HandCraftEvaluationPolicy{},
     configWithIid,
-    80,
     1u << 16
   };
 
@@ -1301,7 +1302,6 @@ TEST(InternalIterativeDeepening, ReducesSearchTreeWhenNoTTMovePresent) {
   searching::NegamaxSearchPolicy searchNoIid{
     evaluation::HandCraftEvaluationPolicy{},
     configNoIid,
-    80,
     1u << 16
   };
 

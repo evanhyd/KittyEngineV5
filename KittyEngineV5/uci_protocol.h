@@ -234,16 +234,13 @@ namespace bb::uci {
       const bool isMate = magnitude >= mateScore - mateWindow && magnitude <= mateScore;
 
       uciBuffer_.clear();
-      if (isMate) {
-        const int64_t movesToMate = (mateScore - magnitude + 1) / 2;
-        std::format_to(std::back_inserter(uciBuffer_),
-                       "info depth {} seldepth {} score mate {} time {} nodes {} nps {} hashfull {}",
-                       depth, std::max(depth, result.plyReached), score < 0 ? -movesToMate : movesToMate, elapsedMs, totalNodes, nps, hashfull);
-      } else {
-        std::format_to(std::back_inserter(uciBuffer_),
-                       "info depth {} seldepth {} score cp {} time {} nodes {} nps {} hashfull {}",
-                       depth, std::max(depth, result.plyReached), score, elapsedMs, totalNodes, nps, hashfull);
-      }
+      const char* scoreKind = isMate ? "mate" : "cp";
+      const int64_t scoreValue = isMate
+        ? (score < 0 ? -((mateScore - magnitude + 1) / 2) : ((mateScore - magnitude + 1) / 2))
+        : score;
+      std::format_to(std::back_inserter(uciBuffer_),
+                     "info depth {} seldepth {} score {} {} time {} nodes {} nps {} hashfull {}",
+                     depth, std::max(depth, result.plyReached), scoreKind, scoreValue, elapsedMs, totalNodes, nps, hashfull);
       if (!result.pvLine.empty()) {
         uciBuffer_ += " pv";
         for (const Move& move : result.pvLine) {

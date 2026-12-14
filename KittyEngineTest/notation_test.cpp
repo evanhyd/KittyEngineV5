@@ -23,7 +23,9 @@ namespace {
   constexpr float kTestTimePercentage = 0.05f;
 
   auto makeTestSearch(int32_t aspirationWindow) {
-    return TestSearch{evaluation::HandCraftEvaluationPolicy{}, testing_support::makeTestSearchConfig(), aspirationWindow, kTestTranspositionEntries};
+    auto config = testing_support::makeTestSearchConfig();
+    config.aspirationWindow = aspirationWindow;
+    return TestSearch{evaluation::HandCraftEvaluationPolicy{}, config, kTestTranspositionEntries};
   }
 
   struct StatefulEvaluator {
@@ -136,7 +138,7 @@ TEST(Board, RetainsStatefulEvaluatorAcrossSearches) {
   const void* firstAddress = nullptr;
   bool stableAddress = true;
   Board board{searching::NegamaxSearchPolicy{
-    StatefulEvaluator{calls, copies, firstAddress, stableAddress}, testing_support::makeTestSearchConfig(), 50, kTestTranspositionEntries}, TestTimePolicy{kTestTimePercentage}};
+    StatefulEvaluator{calls, copies, firstAddress, stableAddress}, testing_support::makeTestSearchConfig(), kTestTranspositionEntries}, TestTimePolicy{kTestTimePercentage}};
   const int copiesBeforeSearch = copies;
 
   searching::SearchResult res1{};

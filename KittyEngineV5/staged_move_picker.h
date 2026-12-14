@@ -246,11 +246,6 @@ namespace bb::searching {
       badViolentBegin_ = moves_.size();
     }
 
-    void clear() noexcept {
-      moves_.clear();
-      rePick();
-    }
-
     void prepareAfterTTMove(Move ttMove) noexcept {
       auto it = std::find(moves_.begin(), moves_.end(), ttMove);
       assert(it != moves_.end());

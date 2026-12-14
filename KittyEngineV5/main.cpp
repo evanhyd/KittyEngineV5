@@ -45,7 +45,7 @@ void runEngine(EvalPolicy&& evalPolicy, size_t ttCapacity, const bb::searching::
   constexpr float timePercentage = 0.05f;
 
   bb::Board board{
-    bb::searching::NegamaxSearchPolicy{std::forward<EvalPolicy>(evalPolicy), searchConfig, searchConfig.aspirationWindow, ttCapacity},
+    bb::searching::NegamaxSearchPolicy{std::forward<EvalPolicy>(evalPolicy), searchConfig, ttCapacity},
     bb::time_control::EqualPercentageTimeControlPolicy{timePercentage}
   };
 

@@ -25,7 +25,6 @@ namespace bb::searching {
     // PRIVATE MEMBERS
     EvalPolicy evalPolicy_;
     const NegamaxSearchConfig config_;
-    const int32_t aspirationWindow_;
     std::array<SearchFrame, kMaxDepthHardCutoff + 2> frames_;
     PVTable pvTable_{};
     std::array<std::array<uint8_t, MoveList{}.capacity()>, kMaxDepthHardCutoff + 1> lateMoveReductions_{};
@@ -401,10 +400,10 @@ namespace bb::searching {
           }
         }
         frame->move = move;
-        const bool isViolent = move.isViolentMove();
 
         // Forward pruning.
         if constexpr (meta.isInternal() && !meta.isPV) {
+          const bool isViolent = move.isViolentMove();
           if (!isViolent) {
             ++quietCount;
           }
@@ -515,21 +514,18 @@ namespace bb::searching {
         if constexpr (meta.isPV) {
           if (bestEval.score > alpha) {
             storeNode<meta, TranspositionTable::ScoreType::Exact>(context, frame, depth, bestEval, storedMove, bestMove, staticScore, inCheck);
-          } else {
-            storeNode<meta, TranspositionTable::ScoreType::UpperBound>(context, frame, depth, bestEval, storedMove, bestMove, staticScore, inCheck);
+            return bestEval;
           }
-        } else {
-          storeNode<meta, TranspositionTable::ScoreType::UpperBound>(context, frame, depth, bestEval, storedMove, bestMove, staticScore, inCheck);
         }
+        storeNode<meta, TranspositionTable::ScoreType::UpperBound>(context, frame, depth, bestEval, storedMove, bestMove, staticScore, inCheck);
       }
       return bestEval;
     }
 
   public:
-    explicit NegamaxSearchPolicy(EvalPolicy evalPolicy, NegamaxSearchConfig searchConfig, int32_t aspirationWindow, size_t transpositionTableSize)
+    explicit NegamaxSearchPolicy(EvalPolicy evalPolicy, NegamaxSearchConfig searchConfig, size_t transpositionTableSize)
       : evalPolicy_(std::move(evalPolicy)),
         config_(searchConfig),
-        aspirationWindow_(aspirationWindow),
         ttTable_(transpositionTableSize),
         historyHeuristics_(std::make_unique<HistoryHeuristics>(searchConfig)) {
       for (int depth = std::max(0, config_.lateMoveReductionDepth); depth < lateMoveReductions_.size(); ++depth) {
@@ -610,7 +606,7 @@ namespace bb::searching {
 
       // Aspiration window.
       const int32_t ttScore = (ttInfo.type != TTInfo::Type::None ? ttInfo.score : 0);
-      AspirationWindow window(context.maxDepth, ttScore, aspirationWindow_, config_.aspirationWindowDivisor);
+      AspirationWindow window(context.maxDepth, ttScore, config_.aspirationWindow, config_.aspirationWindowDivisor);
 
       StagedMovePicker picker(0, {}, {}, *historyHeuristics_, config_);
       picker.moves() = rootMoves_;
@@ -682,5 +678,5 @@ namespace bb::searching {
   };
 
   template <typename EvalPolicy>
-  NegamaxSearchPolicy(EvalPolicy, NegamaxSearchConfig, int32_t, size_t) -> NegamaxSearchPolicy<std::decay_t<EvalPolicy>>;
+  NegamaxSearchPolicy(EvalPolicy, NegamaxSearchConfig, size_t) -> NegamaxSearchPolicy<std::decay_t<EvalPolicy>>;
 }

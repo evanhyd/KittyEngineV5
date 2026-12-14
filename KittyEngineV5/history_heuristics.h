@@ -135,8 +135,7 @@ namespace bb::searching {
 
     template <Side side>
     void recordCaptureCutoff(Piece attacker, Square to, Piece victim, int depth) noexcept {
-      const int32_t reward = std::min(maxCaptureHistory_, depth * depth);
-      applyOffset(captureHistory_[side][attacker][to][victim], reward, maxCaptureHistory_);
+      applyOffset(captureHistory_[side][attacker][to][victim], depth * depth, maxCaptureHistory_);
     }
 
     template <Side side>

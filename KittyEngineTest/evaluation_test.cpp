@@ -496,7 +496,7 @@ TEST(Nnue, LongMoveSequenceWithoutEvaluationRefreshesSafely) {
 TEST(Nnue, RepeatedSearchesAndBoardResetKeepScores) {
   Board board{
     searching::NegamaxSearchPolicy{
-      evaluation::NNUEEvaluationPolicy{testWeightsPath()}, testing_support::makeTestSearchConfig(), 80, 1u << 16
+      evaluation::NNUEEvaluationPolicy{testWeightsPath()}, testing_support::makeTestSearchConfig(), 1u << 16
     },
     time_control::EqualPercentageTimeControlPolicy{0.05f}
   };
@@ -558,7 +558,7 @@ TEST(Nnue, StateNeverCorruptedAcrossMakeUnmakeTreeAndPositionChanges) {
   // 2. Position changes with board.setPosition
   Board board{
     searching::NegamaxSearchPolicy{
-      evaluation::NNUEEvaluationPolicy{testWeightsPath()}, testing_support::makeTestSearchConfig(), 80, 1u << 16
+      evaluation::NNUEEvaluationPolicy{testWeightsPath()}, testing_support::makeTestSearchConfig(), 1u << 16
     },
     time_control::EqualPercentageTimeControlPolicy{0.05f}
   };
@@ -585,7 +585,7 @@ TEST(Nnue, SearchRootInCheckInitializesAccumulatorSafely) {
 
   Board board{
     searching::NegamaxSearchPolicy{
-      std::move(searchPolicy), testing_support::makeTestSearchConfig(), 80, 1u << 16
+      std::move(searchPolicy), testing_support::makeTestSearchConfig(), 1u << 16
     },
     time_control::EqualPercentageTimeControlPolicy{0.05f}
   };
@@ -725,7 +725,7 @@ TEST(Nnue, IncrementalMatchesRebuildExactOnProductionWeights) {
 #if 0
 TEST(EvaluationDecision, AvoidsBishopCaptureBlunderAtDepth10) {
   Board board{
-    searching::NegamaxSearchPolicy{evaluation::HandCraftEvaluationPolicy{}, searching::NegamaxSearchConfig{}, 80, 1u << 20},
+    searching::NegamaxSearchPolicy{evaluation::HandCraftEvaluationPolicy{}, testing_support::makeTestSearchConfig(), 1u << 20},
     time_control::EqualPercentageTimeControlPolicy{0.05f}
   };
   board.setPosition("3r2k1/5ppp/2p1p1b1/1p6/2Pq1P2/1P1PN2P/rP1Q1RP1/3R2K1 b - - 0 26");
@@ -1138,7 +1138,7 @@ TEST(NodeMeta, CompileTimeMutationsAndInvariants) {
 TEST(SearchSingularExtension, DeepSearchExtendsObviousSingularMove) {
   Board board{
     searching::NegamaxSearchPolicy{
-      evaluation::HandCraftEvaluationPolicy{}, testing_support::makeTestSearchConfig(), 80, 1u << 20
+      evaluation::HandCraftEvaluationPolicy{}, testing_support::makeTestSearchConfig(), 1u << 20
     },
     time_control::EqualPercentageTimeControlPolicy{0.05f}
   };
