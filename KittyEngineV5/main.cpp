@@ -34,7 +34,7 @@ void printHelp() {
   std::cout << "Usage: KittyEngine [options]\n\n"
             << "Options:\n"
             << "  --type <hce|nnue|noop>                Evaluation policy: hce, nnue(default), noop\n"
-            << "  --mode <bullet|blitz|rapid|classical> TT size: bullet=128MB, blitz=256MB, rapid=1GB(default), classical=2GB\n"
+            << "  --mode <bullet|blitz|rapid|classical> TT size: bullet=64MB, blitz=256MB, rapid=1GB(default), classical=2GB\n"
             << "  --search_config <path>                Search configuration YAML file (default: search_config.yaml)\n"
             << "  --ui                                  Enable ASCII board rendering on stderr\n"
             << "  --help, -h                            Print CLI help and exit\n";
