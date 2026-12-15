@@ -1217,7 +1217,7 @@ TEST(StagedMovePicker, CachesExactSEEForViolentMoves) {
   state.generateMoves<White>(picker.moves());
   const size_t totalMoves = picker.moves().size();
 
-  const auto seeCtx = searching::StagedMovePicker::SeeContext::build(state);
+  auto seeCtx = searching::StagedMovePicker::SeeContext::build(state);
   for (size_t i = 0; i < totalMoves; ++i) {
     const auto [m, heuristicScore, category] = picker.pick<kMeta>(Move{}, state, false);
     if (m.isViolentMove()) {
@@ -1251,7 +1251,7 @@ TEST(StagedMovePicker, StrictStageOrderMaintained) {
     const size_t totalMoves = picker.moves().size();
     if (totalMoves == 0) continue;
 
-    const auto seeCtx = searching::StagedMovePicker::SeeContext::build(state);
+    auto seeCtx = searching::StagedMovePicker::SeeContext::build(state);
     int lastStage = 0; // 1: GoodViolent, 2: Quiet/Killer, 3: BadViolent
     for (size_t i = 0; i < totalMoves; ++i) {
       const auto [m, heuristicScore, category] = picker.pick<kMeta>(Move{}, state, false);
@@ -1297,7 +1297,7 @@ TEST(StagedMovePicker, BadViolentAtEndOfListIsNotClassifiedAsQuiet) {
   std::optional<Move> quietMove;
   std::optional<Move> badCapture;
 
-  const auto seeCtx = searching::StagedMovePicker::SeeContext::build(state);
+  auto seeCtx = searching::StagedMovePicker::SeeContext::build(state);
   for (const auto m : moves) {
     if (m.isViolentMove()) {
       if (searching::StagedMovePicker::staticExchangeEvaluation<White>(state, m, seeCtx, config.seePieceValues) < 0) {

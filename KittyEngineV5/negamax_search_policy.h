@@ -314,12 +314,10 @@ namespace bb::searching {
 
 
       auto generateMoves = [&]() noexcept {
-        if constexpr (meta.isInternal()) {
-          context.state.template generateMoves<meta.side>(picker.moves());
-        } else if (inCheck) {
-          context.state.template generateMoves<meta.side>(picker.moves());
+        if (inCheck) {
+          context.state.template generateMoves<meta.side, false, true>(picker.moves());
         } else {
-          context.state.template generateMoves<meta.side, true>(picker.moves());
+          context.state.template generateMoves<meta.side, meta.isQuiescence(), false>(picker.moves());
         }
       };
 

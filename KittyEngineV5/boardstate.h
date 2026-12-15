@@ -260,13 +260,16 @@ namespace bb {
               (getAttack<Rook>(kingSq, occup) & (bitboards_[enemy][Rook] | bitboards_[enemy][Queen])));
     }
 
-    template <Side ally, bool violentOnly = false>
+    template <Side ally, bool violentOnly = false, bool checkEvasion = true>
     constexpr void generateMoves(MoveList& moves) const noexcept {
       constexpr Side enemy = getOtherSide(ally);
       const Square kingSq = peekPiece(bitboards_[ally][King]);
       const std::array<Bitboard, kSideSize> occupancy = {getOccupancy(White), getOccupancy(Black)};
       const Bitboard bothOccupancy = occupancy[White] | occupancy[Black];
-      const Bitboard evasionMask = getCheckEvasionMask<ally>(kingSq, bothOccupancy);
+      Bitboard evasionMask = ~Bitboard{};
+      if constexpr (checkEvasion) {
+        evasionMask = getCheckEvasionMask<ally>(kingSq, bothOccupancy);
+      }
       const Bitboard pinnedMask = getPinnedMask<ally>(kingSq, occupancy);
 
       // Knight, Bishop, Rook, Queen Moves

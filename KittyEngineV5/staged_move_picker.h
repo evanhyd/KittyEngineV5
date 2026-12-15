@@ -101,24 +101,27 @@ namespace bb::searching {
   public:
     // Node-invariant board context hoisted out of per-move SEE evaluations.
     struct SeeContext {
-      std::array<Square, kSideSize> kingSq;
-      std::array<Bitboard, kSideSize> pinned;
+      std::array<Bitboard, kSideSize> occupancy;
+      std::array<Square, kSideSize> kingSquares;
       Bitboard bothOccupancy;
+      std::array<std::optional<Bitboard>, kSideSize> pinned{};
 
       static constexpr SeeContext build(const BoardState& state) noexcept {
-        const std::array<Bitboard, kSideSize> occ = { state.getOccupancy(White), state.getOccupancy(Black) };
-        const std::array<Square, kSideSize> kings = {
-          peekPiece(state.getPieces(White, King)),
-          peekPiece(state.getPieces(Black, King))
+        const std::array<Bitboard, kSideSize> occupancy = { state.getOccupancy(White), state.getOccupancy(Black) };
+        return {
+          .occupancy = occupancy,
+          .kingSquares = { peekPiece(state.getPieces(White, King)), peekPiece(state.getPieces(Black, King)) },
+          .bothOccupancy = occupancy[White] | occupancy[Black]
         };
-        return SeeContext{
-          .kingSq = kings,
-          .pinned = {
-            state.getPinnedMask<White>(kings[White], occ),
-            state.getPinnedMask<Black>(kings[Black], occ)
-          },
-          .bothOccupancy = occ[White] | occ[Black]
-        };
+      }
+
+      constexpr Bitboard getPinned(const BoardState& state, Side side) noexcept {
+        if (!pinned[side]) {
+          pinned[side] = (side == White)
+            ? state.getPinnedMask<White>(kingSquares[White], occupancy)
+            : state.getPinnedMask<Black>(kingSquares[Black], occupancy);
+        }
+        return *pinned[side];
       }
     };
 
@@ -135,7 +138,7 @@ namespace bb::searching {
     };
 
     template <Side ally>
-    static int32_t staticExchangeEvaluation(const BoardState& state, Move move, const SeeContext& ctx,
+    static int32_t staticExchangeEvaluation(const BoardState& state, Move move, SeeContext& ctx,
                                             const std::array<int32_t, kPieceSize>& pieceValues) noexcept {
       constexpr Side enemy = getOtherSide(ally);
       const Square square = move.to();
@@ -153,8 +156,7 @@ namespace bb::searching {
       const std::array<Bitboard, kSideSize> pawnAttacks = { getAttack<Pawn, Black>(square), getAttack<Pawn, White>(square) };
       const Bitboard knightAttacks = getAttack<Knight>(square);
       const Bitboard kingAttacks   = getAttack<King>(square);
-      const auto& kingSq = ctx.kingSq;
-      const auto& pinned = ctx.pinned;
+      const auto& kingSquares = ctx.kingSquares;
 
       auto popLVA = [&](Side side) -> Piece {
         // Cache slider ray lookups for this ply so Queen reuses Bishop and Rook rays
@@ -182,11 +184,10 @@ namespace bb::searching {
           }
           attackers &= occupancy;
 
-          if (attackers & pinned[side]) {
-            // Filter out pinned pieces.
-            for (Bitboard bb = attackers & pinned[side]; bb; bb = popPiece(bb)) {
+          if (attackers && piece != King) {
+            for (Bitboard bb = attackers & ctx.getPinned(state, side); bb; bb = popPiece(bb)) {
               const Square sq = peekPiece(bb);
-              if (piece == Knight || !isSquareSet(kLineOfSightMasks[kingSq[side]][sq], square)) {
+              if (piece == Knight || !isSquareSet(kLineOfSightMasks[kingSquares[side]][sq], square)) {
                 attackers = unsetSquare(attackers, sq);
               }
             }
