@@ -379,8 +379,7 @@ namespace bb {
       assert(side_ == ally);
       constexpr Side enemy = getOtherSide(ally);
       MoveUndo undo{
-        .hash = zobrist_.hash(),
-        .pawnHash = zobrist_.pawnHash(),
+        .zobrist = zobrist_,
         .capturedPiece = NoPiece,
         .enpassant = enpassant_,
         .halfmove = halfmove_,
@@ -511,7 +510,7 @@ namespace bb {
       halfmove_ = undo.halfmove;
       fullmove_ = undo.fullmove;
       side_ = ally;
-      zobrist_.set(undo.hash, undo.pawnHash);
+      zobrist_ = undo.zobrist;
     }
   };
   static_assert(std::is_trivially_copyable_v<BoardState>, "BoardState must remain cheap to copy");

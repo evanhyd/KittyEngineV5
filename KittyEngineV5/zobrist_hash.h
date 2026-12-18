@@ -11,11 +11,6 @@ namespace bb {
   public:
     using Hash = uint64_t;
 
-    constexpr void set(Hash hash, Hash pawnHash) noexcept {
-      hash_ = hash;
-      pawnHash_ = pawnHash;
-    }
-
     constexpr Hash hash() const noexcept {
       return hash_;
     }

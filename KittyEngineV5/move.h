@@ -93,8 +93,7 @@ namespace bb {
 
   // MOVE UNDO //
   struct MoveUndo {
-    ZobristHash::Hash hash;
-    ZobristHash::Hash pawnHash;
+    ZobristHash zobrist;
     Piece capturedPiece;
     Square enpassant;
     int halfmove;

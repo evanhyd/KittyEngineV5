@@ -10,6 +10,12 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <new>
+
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324) // structure was padded due to alignment specifier
+#endif
 
 namespace bb::searching {
   class HistoryHeuristics {
@@ -34,13 +40,19 @@ namespace bb::searching {
     int32_t maxQuietScore_;
     int32_t pawnCorrectionWeightInt_;
 
-    std::array<std::array<Move, kMaxKillers>, kMaxDepthHardCutoff + 1> killerMoves_{};
-    std::array<std::array<std::array<int16_t, kSquareSize>, kSquareSize>, kSideSize> quietHistory_{};
-    std::array<ContinuationHistory, kSideSize> refutation_{}; // 1-ply continuation history by Side
-    std::array<ContinuationHistory, kSideSize> followup_{};   // 2-ply continuation history by Side
-    std::array<std::array<std::array<std::array<int16_t, kPieceSize>, kSquareSize>, kPieceSize>, kSideSize> captureHistory_{};
-    std::array<std::array<int16_t, kCorrectionTableSize>, kSideSize> pawnCorrection_{};
-    std::array<int8_t, 2 * kMaxHistoryScore + 1> lateMoveHistoryAdjustments_{};
+    // Hot move ordering and LMR tables.
+    alignas(std::hardware_destructive_interference_size) std::array<std::array<Move, kMaxKillers>, kMaxDepthHardCutoff + 1> killerMoves_{};
+    alignas(std::hardware_destructive_interference_size) std::array<int8_t, 2 * kMaxHistoryScore + 1> lateMoveHistoryAdjustments_{};
+    alignas(std::hardware_destructive_interference_size) std::array<std::array<std::array<std::array<int16_t, kPieceSize>, kSquareSize>, kPieceSize>, kSideSize> captureHistory_{};
+    alignas(std::hardware_destructive_interference_size) std::array<std::array<std::array<int16_t, kSquareSize>, kSquareSize>, kSideSize> quietHistory_{};
+
+    // Evaluation correction table.
+    // Indexed with [sideToMove] innermost because pawn hash is less volatile.
+    alignas(std::hardware_destructive_interference_size) std::array<std::array<int16_t, kSideSize>, kCorrectionTableSize> pawnCorrection_{};
+
+    // Large continuation tables.
+    alignas(std::hardware_destructive_interference_size) std::array<ContinuationHistory, kSideSize> refutation_{}; // Move ordering: 1-ply [side][prev1][candidate]
+    alignas(std::hardware_destructive_interference_size) std::array<ContinuationHistory, kSideSize> followup_{};   // Move ordering: 2-ply [side][prev2][candidate]
 
     static void applyOffset(int16_t& entry, int32_t offset, int32_t limit) noexcept {
       const int32_t clampedOffset = std::clamp(offset, -limit + 1, limit - 1);
@@ -145,19 +157,19 @@ namespace bb::searching {
 
     template <Side side>
     int32_t getPawnCorrection(ZobristHash::Hash pawnHash) const noexcept {
-      return (pawnCorrection_[side][pawnHash % kCorrectionTableSize] * pawnCorrectionWeightInt_) /
+      return (pawnCorrection_[pawnHash % kCorrectionTableSize][side] * pawnCorrectionWeightInt_) /
              (kCorrectionScale * kCorrectionWeightScale);
     }
 
     template <Side side, TranspositionTable::ScoreType scoreType>
     void updatePawnCorrection(ZobristHash::Hash pawnHash, int depth, int32_t error) noexcept {
-      int16_t& entry = pawnCorrection_[side][pawnHash % kCorrectionTableSize];
+      int16_t& entry = pawnCorrection_[pawnHash % kCorrectionTableSize][side];
       if constexpr (scoreType == TranspositionTable::ScoreType::LowerBound) {
-        if (error <= entry / kCorrectionScale) {
+        if (error * kCorrectionScale <= entry) {
           return;
         }
       } else if constexpr (scoreType == TranspositionTable::ScoreType::UpperBound) {
-        if (error >= entry / kCorrectionScale) {
+        if (error * kCorrectionScale >= entry) {
           return;
         }
       }
@@ -168,3 +180,7 @@ namespace bb::searching {
     }
   };
 }
+
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
