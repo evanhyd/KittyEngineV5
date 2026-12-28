@@ -19,7 +19,6 @@ namespace bb::testing_support {
 
     constexpr std::string_view baselineYaml = R"(
 aspiration_window: 100
-aspiration_window_divisor: 5
 improving_threshold: 40
 
 reverse_futility_pruning:
@@ -28,10 +27,12 @@ reverse_futility_pruning:
   improving_bonus: 30
 
 null_move_pruning:
-  base: 3
-  depth_divisor: 6
+  verification_depth: 12
   eval_divisor: 200
-  max_eval_bonus: 2
+
+prob_cut:
+  depth: 5
+  margin: 200
 
 futility_pruning:
   multiplier: 100
@@ -51,23 +52,15 @@ see_pruning:
   multiplier: -100
   base: 0
 
-late_move_pruning:
-  multiplier: 2
-  base: 6
-
 late_move_reduction:
   base: 0.7844
   divisor: 2.69
   history_k: 0.001
   history_b: 0.0
 
-internal_iterative_reduction:
-  depth: 4
-
 singular_extension:
-  depth: 8
-  multiplier: 2
   base: 30
+  double_margin: 27
 
 history_heuristics:
   max_quiet_history: 770

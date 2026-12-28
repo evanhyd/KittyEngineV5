@@ -16,13 +16,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
+#include <span>
 #include <utility>
 
 namespace bb::searching {
   template <evaluation::EvaluationPolicy EvalPolicy>
   class NegamaxSearchPolicy {
-    // PRIVATE MEMBERS
     EvalPolicy evalPolicy_;
     const NegamaxSearchConfig config_;
     std::array<SearchFrame, kMaxDepthHardCutoff + 2> frames_;
@@ -37,78 +36,7 @@ namespace bb::searching {
       return static_cast<int>(frame - frames_.data());
     }
 
-
-    // HEURISTICS CONDITION CHECK // 
-    bool canApplyInternalIterativeReduction(int depth, Move ttMove) const noexcept {
-      return depth >= config_.internalIterativeReductionDepth && !ttMove;
-    }
-
-    template <Side side>
-    bool canApplyStaticPruning(const BoardState& state, bool inCheck, int32_t beta) const noexcept {
-      return !inCheck &&
-             !isCheckmateScore(beta) &&
-             state.template countMMPiece<side>() >= config_.kNullMoveMinPieces;
-    }
-
-    bool canApplyReverseFutilityPruning(int depth, int32_t correctStaticScore, int32_t beta, bool isImproved) const noexcept {
-      if (depth > config_.reverseFutilityDepth) {
-        return false;
-      }
-      const int32_t margin = config_.reverseFutilityMultiplier * depth + config_.reverseFutilityBase + (isImproved ? 0 : config_.reverseFutilityImprovingBonus);
-      return correctStaticScore >= beta + margin;
-    }
-
-    bool canApplyNullMovePruning(int depth, int32_t correctStaticScore, int32_t beta) const noexcept {
-      return depth >= config_.nullMoveDepth && correctStaticScore >= beta;
-    }
-
-    bool canApplyLateMovePruning(int depth, int quietCount, bool isImproved, int32_t bestScore) const noexcept {
-      if (depth > config_.lateMovePruningDepth) {
-        return false;
-      }
-      const int lmpThreshold = (config_.lateMovePruningMultiplier * depth * depth + config_.lateMovePruningBase) * (isImproved ? 2 : 1);
-      return quietCount >= lmpThreshold && !isCheckmateScore(bestScore);
-    }
-
-    bool canApplyFutilityPruning(int depth, int32_t correctStaticScore, int32_t bestScore, bool isImproved) const noexcept {
-      if (depth > config_.futilityDepth) {
-        return false;
-      }
-      const int32_t margin = config_.futilityMultiplier * depth + config_.futilityBase + (isImproved ? config_.futilityImprovingBonus : 0);
-      return correctStaticScore + margin <= bestScore && !isCheckmateScore(bestScore);
-    }
-
-    bool canApplySeePruning(int depth, Move move, int32_t see) const noexcept {
-      return depth <= config_.seePruningDepth &&
-             see < config_.seePruningMultiplier * depth + config_.seePruningBase &&
-             move.getPromotedPieceType() == NoPiece;
-    }
-
-    bool canApplySingularExtension(size_t moveIndex, int depth, int ply, int maxDepth,
-                                   bool inCheck, const TTInfo& ttInfo) const noexcept {
-      return moveIndex == 0 &&
-             depth >= config_.singularExtensionDepth &&
-             ttInfo.depth >= depth - config_.singularExtensionDepthMargin &&
-             ttInfo.move &&
-             !inCheck &&
-             ttInfo.scoreType != TranspositionTable::ScoreType::UpperBound &&
-             !isCheckmateScore(ttInfo.score) &&
-             ply < 2 * maxDepth;
-    }
-
-    template <bool isPV>
-    bool canApplyDoubleExtension(int32_t evalScore, int32_t singularBeta) const noexcept {
-      return !isPV && evalScore < singularBeta - config_.singularExtensionDoubleMargin;
-    }
-
-    static bool canApplyMultiCut(int32_t singularBeta, int32_t beta) noexcept {
-      return singularBeta >= beta && !isCheckmateScore(beta);
-    }
-
-    static bool canApplyNegativeExtension(int32_t ttScore, int32_t beta) noexcept {
-      return ttScore >= beta;
-    }
-
+    // Apply correction history and 50-move scaling to the raw static score.
     template <Side side>
     int32_t computeCorrectStaticScore(const BoardState& state, int32_t staticScore) const noexcept {
       const int32_t corrected = staticScore + historyHeuristics_->template getPawnCorrection<side>(state.getPawnHash());
@@ -116,12 +44,7 @@ namespace bb::searching {
       return clampToNonMateScore(scaled);
     }
 
-    static bool canUpdatePawnCorrection(bool inCheck, Move bestMove, Eval eval) noexcept {
-      return !inCheck && !eval.isUnreliable && !isCheckmateScore(eval.score) && !(bestMove && bestMove.isViolentMove());
-    }
-
-
-    // History heuristics.
+    // Update history heuristics after a beta cutoff.
     template <Side side>
     void recordCutoff(int ply, int depth, const MoveList& moves, size_t moveIndex,
                       Move move, Piece capturedPiece, Move prev1, Move prev2) noexcept {
@@ -135,6 +58,8 @@ namespace bb::searching {
     /////////////////////////
     // TRANSPOSITION TABLE //
     /////////////////////////
+
+    // Store to the transposition table.
     template <bool isPV, TranspositionTable::ScoreType scoreType>
     void storeTT(const SearchContext& context, SearchFrame* frame, int depth,
                  Eval eval, Move bestMove, bool inCheck) noexcept {
@@ -154,15 +79,19 @@ namespace bb::searching {
       }
     }
 
-    template <NodeMeta meta, TranspositionTable::ScoreType scoreType>
+    // Store to the transposition table and update correction history.
+    template <NodeMeta meta, TranspositionTable::ScoreType scoreType, bool inCheck>
     void storeNode(const SearchContext& context, SearchFrame* frame, int depth,
-                   Eval eval, Move storedMove, Move bestMove, int32_t staticScore, bool inCheck) noexcept {
+                   Eval eval, Move storedMove, Move bestMove, int32_t staticScore) noexcept {
       storeTT<meta.isPV, scoreType>(context, frame, depth, eval, storedMove, inCheck);
-      if (canUpdatePawnCorrection(inCheck, bestMove, eval)) {
-        historyHeuristics_->template updatePawnCorrection<meta.side, scoreType>(context.state.getPawnHash(), depth, eval.score - staticScore);
+      if constexpr (!inCheck) {
+        if (!eval.isUnreliable && !isCheckmateScore(eval.score) && !(bestMove && bestMove.isViolentMove())) {
+          historyHeuristics_->template updatePawnCorrection<meta.side, scoreType>(context.state.getPawnHash(), depth, eval.score - staticScore);
+        }
       }
     }
 
+    // Probe the transposition table, populate cached frame fields, and classify cutoff eligibility.
     template <NodeMeta meta>
     TTInfo probeTT(SearchContext& context, SearchFrame* frame, int depth, int32_t alpha, int32_t beta) noexcept {
       ++context.probes;
@@ -177,25 +106,58 @@ namespace bb::searching {
       }
       frame->inCheck = ttEntry->inCheck;
 
-      const int ply = getPly(frame);
-      const int32_t score = denormalizeScore(ttEntry->score, ply);
+      const int32_t score = denormalizeScore(ttEntry->score, getPly(frame));
       typename TTInfo::Type type = TTInfo::Type::None;
 
-      const int halfmove = context.state.getHalfmove();
-      if (meta.isPV || halfmove >= 90 || (halfmove >= 40 && ttEntry->age != ttTable_.getAge())) {
-        type = TTInfo::Type::Staled;
-      } else if ((ttEntry->isLowerBound() && score >= beta) || (ttEntry->isUpperBound() && score <= alpha) || ttEntry->isExact()) {
-        type = (ttEntry->depth >= depth) ? TTInfo::Type::Cutoff : TTInfo::Type::Staled;
+      if constexpr (meta.isPV) {
+        type = TTInfo::Type::Staled; // Must full search PV node.
+      } else {
+        const int halfmove = context.state.getHalfmove();
+        if (halfmove >= 90 || (halfmove >= 40 && ttEntry->age != ttTable_.getAge())) {
+          type = TTInfo::Type::Staled;
+        } else if ((ttEntry->isLowerBound() && score >= beta) || (ttEntry->isUpperBound() && score <= alpha) || ttEntry->isExact()) {
+          type = (ttEntry->depth >= depth) ? TTInfo::Type::Cutoff : TTInfo::Type::Staled;
+        }
       }
 
       return TTInfo{ .score = score, .depth = ttEntry->depth, .move = ttEntry->bestMove, .type = type, .scoreType = ttEntry->scoreType, .isPV = ttEntry->isPV };
     }
 
-    //////////////////
-    // SEARCH CHILD //
-    //////////////////
+    ///////////////////////
+    // SEARCH PRIMITIVES //
+    ///////////////////////
+
+    // Wrapper function to make/unmake move and update the frame + history.
+    template <Side side, bool isNullMove, typename Func>
+    auto withMove(SearchContext& context, SearchFrame* frame, Move move, Func&& func) {
+      const MoveUndo undo = context.state.template makeMove<side, isNullMove>(move, evalPolicy_);
+      if constexpr (!isNullMove) {
+        ttTable_.prefetch(context.state.getHash());
+        frame->move = move;
+      }
+      context.history.push(context.state.getHash());
+      auto result = func(undo);
+      context.history.pop();
+      context.state.template unmakeMove<side, isNullMove>(move, undo, evalPolicy_);
+      return result;
+    }
+
+    // Search agian on the same ply while preserving the original frame data.
+    template <NodeMeta reSearchMeta>
+    Eval reSearch(SearchContext& context, SearchFrame* frame, int depth, int32_t alpha, int32_t beta) {
+      const Move savedMove = frame->move;
+      const bool savedIsImproved = frame->isImproved;
+      const bool savedIsPVNode = frame->isPVNode;
+      const Eval eval = searchInternal<reSearchMeta>(context, frame, depth, alpha, beta);
+      frame->move = savedMove;
+      frame->isImproved = savedIsImproved;
+      frame->isPVNode = savedIsPVNode;
+      return eval;
+    }
+
+    // Search the child node.
     template <NodeMeta meta>
-    Eval searchChild(SearchContext& context, SearchFrame* childFrame, const int childDepth, const int32_t alpha, const int32_t beta) {
+    Eval searchChild(SearchContext& context, SearchFrame* childFrame, int childDepth, int32_t alpha, int32_t beta) {
       childFrame->clear();
       if constexpr (meta.isPV) {
         pvTable_.clear(getPly(childFrame));
@@ -205,35 +167,38 @@ namespace bb::searching {
       return eval;
     }
 
-    template <NodeMeta meta>
+    // Search a child node with PVS and LMR.
+    template <NodeMeta meta, bool isRoot, bool inCheck>
     Eval searchPVS(SearchContext& context, SearchFrame* frame, int depth, int childDepth,
                    size_t moveIndex, const StagedMovePicker::PickResult& picked,
                    int32_t alpha, int32_t beta) {
-      constexpr auto childMeta = meta.flip().setCanNullMove(true).setSingularSearch(false);
+      constexpr auto childMeta = meta.flip().advanceNullMoveMode().setSingularSearch(false);
 
       // First move or leaf-depth move always full window.
       if (moveIndex == 0 || depth <= 1) {
         return searchChild<childMeta.setPV(meta.isPV)>(context, frame + 1, childDepth, alpha, beta);
       }
 
-      // Late move reduction.
+      // Late move reduction (only when not in check).
       int reduction = 0;
-      if (depth >= config_.lateMoveReductionDepth &&
-          !*frame->inCheck &&
-          (picked.isQuiet() || picked.isBadViolent())) {
-        reduction = int(lateMoveReductions_[depth][moveIndex]);
-        if (picked.isBadViolent()) {
-          ++reduction;
-        } else {
-          reduction += historyHeuristics_->getHistoryReduction(picked.heuristicScore);
+      if constexpr (!inCheck) {
+        if (depth >= config_.lateMoveReductionDepth && (picked.isQuiet() || picked.isBadViolent())) {
+          reduction = int(lateMoveReductions_[depth][moveIndex]);
+          if (picked.isBadViolent()) {
+            ++reduction;
+          } else {
+            reduction += historyHeuristics_->getHistoryReduction(picked.heuristicScore);
+          }
+          if constexpr (!isRoot) {
+            reduction += (frame->isImproved ? -1 : 1);
+          }
+          if constexpr (meta.isPV) {
+            --reduction;
+          } else if (frame->isPVNode) {
+            --reduction;
+          }
+          reduction = std::clamp(reduction, 0, childDepth - 1);
         }
-        if (getPly(frame) > 0) {
-          reduction += (frame->isImproved ? -1 : 1);
-        }
-        if (frame->isPVNode) {
-          --reduction;
-        }
-        reduction = std::clamp(reduction, 0, childDepth - 1);
       }
 
       Eval eval = searchChild<childMeta.setPV(false)>(context, frame + 1, childDepth - reduction, alpha, alpha + 1);
@@ -242,12 +207,13 @@ namespace bb::searching {
       }
 
       // If LMR improves alpha, research with scout.
-      if (reduction > 0 && eval.score > alpha) {
-        eval = searchChild<childMeta.setPV(false)>(context, frame + 1, childDepth, alpha, alpha + 1);
+      if constexpr (!inCheck) {
+        if (reduction > 0 && eval.score > alpha) {
+          eval = searchChild<childMeta.setPV(false)>(context, frame + 1, childDepth, alpha, alpha + 1);
+        }
       }
 
-      // If within window, full search.
-      // Non PV can stop, because it only needed to prove improvement.
+      // If within window, full search. Non-PV stops after proving improvement.
       if constexpr (meta.isPV) {
         if (!context.aborted && alpha < eval.score && eval.score < beta) {
           eval = searchChild<childMeta.setPV(true)>(context, frame + 1, childDepth, alpha, beta);
@@ -256,9 +222,369 @@ namespace bb::searching {
       return eval;
     }
 
+    //////////////////////
+    // PRUNING HELPERS  //
+    //////////////////////
+
+    // Try a shallow tactical cutoff by filtering captures with SEE, quiescene search, and a reduced null-window search.
     template <NodeMeta meta>
-    Eval searchInternal(SearchContext& context, SearchFrame* frame, int depth, const int32_t alpha, const int32_t beta) {
-      // Update tracked stats and check search deadline.
+    bool tryProbCut(SearchContext& context, SearchFrame* frame, int probCutDepth,
+                    int32_t correctStaticScore, int32_t probCutBeta, Eval& outEval) {
+      MoveList violentMoves;
+      context.state.template generateMoves<meta.side, true, false>(violentMoves);
+      if (violentMoves.empty()) {
+        return false;
+      }
+
+      const int32_t minSee = std::max<int32_t>(1, probCutBeta - correctStaticScore);
+      auto seeContext = StagedMovePicker::SeeContext::build(context.state);
+
+      for (const Move move : violentMoves) {
+        // SEE filtering.
+        if (StagedMovePicker::staticExchangeEvaluation<meta.side>(context.state, move, seeContext, config_.seePieceValues) < minSee) {
+          continue;
+        }
+
+        const Eval eval = withMove<meta.side, false>(context, frame, move, [&](const MoveUndo&) {
+          // Quiescene search verification.
+          Eval qEval = searchChild<meta.flip().toQuiescence()>(context, frame + 1, 0, probCutBeta - 1, probCutBeta);
+          if (!context.aborted && qEval.score >= probCutBeta) {
+            // Reduced depth verification.
+            return searchChild<meta.flip().advanceNullMoveMode()>(context, frame + 1, probCutDepth, probCutBeta - 1, probCutBeta);
+          }
+          return qEval;
+        });
+
+        if (context.aborted) [[unlikely]] {
+          outEval = {};
+          return true;
+        }
+        if (eval.score >= probCutBeta) {
+          storeTT<false, TranspositionTable::ScoreType::LowerBound>(context, frame, probCutDepth + 1, eval, move, false);
+          outEval = eval;
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // Try Null Move Pruning with a reduced-depth verification search at high depth.
+    template <NodeMeta meta>
+    bool tryNullMovePruning(SearchContext& context, SearchFrame* frame, int depth, int32_t beta,
+                            int32_t correctStaticScore, bool isImproved, Move ttMove, Eval& outEval) {
+      if (depth < config_.nullMoveDepth || correctStaticScore < beta) {
+        return false;
+      }
+
+      const int evalBonus = (isImproved && correctStaticScore - beta >= config_.nullMoveEvalDivisor) ? 1 : 0;
+      const int reduction = std::clamp(config_.nullMoveBase + depth / config_.nullMoveDepthDivisor + evalBonus, 1, depth - 1);
+      assert(depth - reduction >= 1);
+
+      Eval eval = withMove<meta.side, true>(context, frame, Move{}, [&](const MoveUndo&) {
+        // Reduced depth verification.
+        return searchChild<meta.flip().disableNullMove()>(context, frame + 1, depth - reduction, beta - 1, beta);
+      });
+      if (context.aborted) [[unlikely]] {
+        outEval = {};
+        return true;
+      }
+
+      if (eval.score < beta) {
+        return false;
+      }
+      if (isCheckmateScore(eval.score)) {
+        eval.score = beta;
+      }
+
+      if (depth >= config_.nullMoveVerificationDepth) {
+        const Eval verificationEval = reSearch<meta.setNullMoveMode(NodeMeta::NullMoveMode::VerificationRoot)>(context, frame, depth - reduction, beta - 1, beta);
+        if (context.aborted) [[unlikely]] {
+          outEval = {};
+          return true;
+        }
+        if (verificationEval.score < beta) {
+          return false;
+        }
+      }
+
+      storeTT<false, TranspositionTable::ScoreType::LowerBound>(context, frame, depth, eval, ttMove, false);
+      outEval = eval;
+      return true;
+    }
+
+    // Run pre-move pruning heuristics (RFP, NMP, and ProbCut) on non-PV internal nodes.
+    template <NodeMeta meta>
+    bool tryPreMovePruning(SearchContext& context, SearchFrame* frame, int depth, int32_t beta,
+                           int32_t correctStaticScore, bool isImproved,
+                           const TTInfo& ttInfo, Eval& outEval) {
+      static_assert(meta.isInternal() && !meta.isPV && !meta.isReSearchRoot());
+      if (isCheckmateScore(beta)) {
+        return false;
+      }
+
+      // Static pruning disabled in low material (zugzwang risk).
+      if (context.state.template countMMPiece<meta.side>() >= config_.kNullMoveMinPieces) {
+        // Reverse Futility Pruning.
+        if (depth <= config_.reverseFutilityDepth) {
+          const int32_t margin = config_.reverseFutilityMultiplier * depth + config_.reverseFutilityBase + (isImproved ? 0 : config_.reverseFutilityImprovingBonus);
+          if (correctStaticScore >= beta + margin) {
+            outEval = Eval(beta, false);
+            storeTT<false, TranspositionTable::ScoreType::LowerBound>(context, frame, depth, outEval, ttInfo.move, false);
+            return true;
+          }
+        }
+
+        // Null Move Pruning (with high-depth verification).
+        if constexpr (meta.canNullMove()) {
+          if (tryNullMovePruning<meta>(context, frame, depth, beta, correctStaticScore, isImproved, ttInfo.move, outEval)) {
+            return true;
+          }
+        }
+      }
+
+      // ProbCut.
+      if (depth >= config_.probCutDepth) {
+        const int32_t probCutBeta = std::min(kMaxNonMateScore, beta + config_.probCutMargin);
+        const int probCutDepth = std::max(1, depth - config_.probCutReduction);
+        const bool ttFailsLow =
+          (ttInfo.scoreType == TranspositionTable::ScoreType::UpperBound || ttInfo.scoreType == TranspositionTable::ScoreType::Exact) &&
+          ttInfo.depth >= probCutDepth + 1 &&
+          ttInfo.score < probCutBeta;
+        if (!ttFailsLow && tryProbCut<meta>(context, frame, probCutDepth, correctStaticScore, probCutBeta, outEval)) {
+          return true;
+        }
+      }
+
+      return false;
+    }
+
+    // Test whether the TT move is singular.
+    template <NodeMeta meta>
+    bool trySingularExtension(SearchContext& context, SearchFrame* frame, int ply, int depth,
+                              int32_t beta, Move move, const TTInfo& ttInfo,
+                              int& extension, Eval& outCutoff) {
+      if (depth < config_.singularExtensionDepth ||
+          ttInfo.depth < depth - config_.singularExtensionDepthMargin ||
+          !ttInfo.move ||
+          ttInfo.scoreType == TranspositionTable::ScoreType::UpperBound ||
+          isCheckmateScore(ttInfo.score) ||
+          ply >= 2 * context.maxDepth) {
+        return false;
+      }
+
+      const int32_t singularBeta = std::max(evaluation::kCheckmateLossScore + 1, ttInfo.score - config_.singularExtensionBase);
+      const int singularDepth = std::max(1, (depth - 1) / 2);
+
+      frame->excludedMove = move;
+      const Eval eval = reSearch<meta.setPV(false).disableNullMove().setSingularSearch(true)>(
+          context, frame, singularDepth, singularBeta - 1, singularBeta);
+      frame->excludedMove = Move{};
+      if (context.aborted) [[unlikely]] {
+        outCutoff = {};
+        return true;
+      }
+
+      if (eval.score < singularBeta) {
+        if constexpr (!meta.isPV) {
+          extension = (eval.score < singularBeta - config_.singularExtensionDoubleMargin) ? 2 : 1;
+        } else {
+          extension = 1;
+        }
+      } else if (singularBeta >= beta && !isCheckmateScore(beta)) {
+        outCutoff = Eval(singularBeta, false);
+        return true;
+      } else if (ttInfo.score >= beta) {
+        extension = -1;
+      }
+      return false;
+    }
+
+    // Decide whether a non-PV move can be pruned by LMP, futility pruning, or SEE pruning.
+    template <Side side>
+    bool canPruneMove(const BoardState& state, int depth, int quietCount, bool isImproved,
+                      int32_t correctStaticScore, int32_t bestScore,
+                      const StagedMovePicker::PickResult& picked, CheckInfo& checkInfo) const noexcept {
+      if (picked.isQuiet()) {
+        const bool lmp = depth <= config_.lateMovePruningDepth &&
+                         quietCount >= (depth * depth + config_.lateMovePruningBase) * (isImproved ? 2 : 1);
+        const bool futility = depth <= config_.futilityDepth &&
+                              correctStaticScore + config_.futilityMultiplier * depth + config_.futilityBase + (isImproved ? config_.futilityImprovingBonus : 0) <= bestScore;
+        return (lmp || futility) && !isCheckmateScore(bestScore) && !checkInfo.template givesCheck<side, true>(state, picked.move);
+      }
+      return picked.move.isViolentMove() &&
+             depth <= config_.seePruningDepth &&
+             picked.heuristicScore < config_.seePruningMultiplier * depth + config_.seePruningBase &&
+             picked.move.getPromotedPieceType() == NoPiece;
+    }
+
+    // Search an internal or quiescence node specialized on side, node metadata, and check state.
+    template <NodeMeta meta, bool inCheck>
+    Eval searchNode(SearchContext& context, SearchFrame* frame, int ply, int depth,
+                    int32_t alpha, int32_t beta, TTInfo ttInfo) {
+      if constexpr (meta.isQuiescence() && !inCheck) {
+        if (ttInfo.move && !ttInfo.move.isViolentMove()) {
+          ttInfo.move = Move{};
+        }
+      }
+
+      Eval bestEval(alpha, false);
+      int32_t staticScore = 0;
+      int32_t correctStaticScore = 0;
+      bool isImproved = false;
+
+      if constexpr (!inCheck) {
+        staticScore = frame->getStaticScore(context.state, evalPolicy_);
+        correctStaticScore = frame->getCorrectStaticScore([&]() noexcept {
+          return computeCorrectStaticScore<meta.side>(context.state, staticScore);
+        });
+      }
+
+      if constexpr (meta.isInternal()) {
+        if constexpr (!inCheck) {
+          isImproved = frame->isImproving(ply, config_.improvingThreshold);
+        }
+        frame->isImproved = isImproved;
+        frame->isPVNode = meta.isPV || ttInfo.isPV;
+
+        if constexpr (!meta.isPV && !meta.isReSearchRoot() && !inCheck) {
+          Eval cutoffEval;
+          if (tryPreMovePruning<meta>(context, frame, depth, beta, correctStaticScore, isImproved, ttInfo, cutoffEval)) {
+            return cutoffEval;
+          }
+        }
+      } else if constexpr (!inCheck) {
+        if (correctStaticScore >= beta) {
+          return Eval(beta, false);
+        }
+        bestEval.score = std::max(alpha, correctStaticScore);
+      }
+
+      // Move picker and lazy move generation.
+      const Move prev1 = meta.isInternal() ? frame->getPrevMove(ply, 1) : Move{};
+      const Move prev2 = meta.isInternal() ? frame->getPrevMove(ply, 2) : Move{};
+      StagedMovePicker picker(ply, prev1, prev2, *historyHeuristics_, config_);
+      auto generateMoves = [&]() noexcept {
+        context.state.template generateMoves<meta.side, !inCheck && meta.isQuiescence(), inCheck>(picker.moves());
+      };
+
+      const bool hasTTMove = !meta.isReSearchRoot() && ttInfo.move;
+      if (!hasTTMove) {
+        generateMoves();
+        if (picker.moves().empty()) {
+          if constexpr (inCheck) {
+            return Eval(evaluation::kCheckmateLossScore + ply, false);
+          } else if constexpr (meta.isInternal()) {
+            return Eval(evaluation::kStalemateScore, false);
+          } else {
+            return bestEval;
+          }
+        }
+      }
+
+      // Main move loop.
+      Move bestMove{};
+      int quietCount = 0;
+      size_t searchedMoves = 0;
+      size_t totalMoves = hasTTMove ? 1 : picker.moves().size();
+      CheckInfo checkInfo;
+      for (size_t moveIndex = 0; moveIndex < totalMoves; ++moveIndex) {
+        const auto picked = picker.pick<meta, inCheck>(ttInfo.move, context.state);
+        const Move move = picked.move;
+        if constexpr (meta.isSingularSearch) {
+          if (move == frame->excludedMove) {
+            continue;
+          }
+        }
+
+        // Forward pruning (only when not in check).
+        if constexpr (!inCheck) {
+          if constexpr (meta.isInternal() && !meta.isPV) {
+            if (!move.isViolentMove()) {
+              ++quietCount;
+            }
+            if (searchedMoves > 0 &&
+                canPruneMove<meta.side>(context.state, depth, quietCount, isImproved, correctStaticScore, bestEval.score, picked, checkInfo)) {
+              continue;
+            }
+          } else if constexpr (meta.isQuiescence()) {
+            if (picked.isBadViolent()) {
+              break;
+            }
+          }
+        }
+
+        // Singular extension (internal, non-re-search, not in check).
+        int extension = inCheck ? 1 : 0;
+        if constexpr (meta.isInternal() && !meta.isReSearchRoot() && !inCheck) {
+          Eval cutoffEval;
+          if (moveIndex == 0 && trySingularExtension<meta>(context, frame, ply, depth, beta, move, ttInfo, extension, cutoffEval)) {
+            return cutoffEval;
+          }
+        }
+
+        // Search child (PVS for internal, full window for quiescence).
+        const bool isFirstMove = (searchedMoves++ == 0);
+        Piece capturedPiece = NoPiece;
+        const Eval eval = withMove<meta.side, false>(context, frame, move, [&](const MoveUndo& undo) {
+          capturedPiece = undo.capturedPiece;
+          if constexpr (meta.isInternal()) {
+            return searchPVS<meta, false, inCheck>(context, frame, depth, depth - 1 + extension, isFirstMove ? 0 : moveIndex, picked, bestEval.score, beta);
+          } else {
+            return searchChild<meta.flip().setPV(false)>(context, frame + 1, depth - 1, bestEval.score, beta);
+          }
+        });
+
+        if (context.aborted) [[unlikely]] {
+          return {};
+        }
+
+        // Fail high.
+        if (eval.score >= beta) {
+          if constexpr (meta.isInternal() && !meta.isReSearchRoot()) {
+            recordCutoff<meta.side>(ply, depth, picker.moves(), moveIndex, move, capturedPiece, prev1, prev2);
+            storeNode<meta, TranspositionTable::ScoreType::LowerBound, inCheck>(context, frame, depth, eval, move, move, staticScore);
+          }
+          return eval;
+        }
+
+        if (eval.score > bestEval.score) {
+          bestEval = eval;
+          if constexpr (meta.isInternal()) {
+            bestMove = move;
+            if constexpr (meta.isPV) {
+              pvTable_.update(ply, bestMove);
+            }
+          }
+        }
+
+        if constexpr (!meta.isReSearchRoot()) {
+          if (moveIndex == 0 && picker.moves().empty()) {
+            generateMoves();
+            totalMoves = picker.moves().size();
+            if (totalMoves > 1) {
+              picker.prepareAfterTTMove(ttInfo.move);
+            }
+          }
+        }
+      }
+
+      // Fail low or improved alpha.
+      if constexpr (meta.isInternal() && !meta.isReSearchRoot()) {
+        const Move storedMove = bestMove ? bestMove : ttInfo.move;
+        if constexpr (meta.isPV) {
+          if (bestEval.score > alpha) {
+            storeNode<meta, TranspositionTable::ScoreType::Exact, inCheck>(context, frame, depth, bestEval, storedMove, bestMove, staticScore);
+            return bestEval;
+          }
+        }
+        storeNode<meta, TranspositionTable::ScoreType::UpperBound, inCheck>(context, frame, depth, bestEval, storedMove, bestMove, staticScore);
+      }
+      return bestEval;
+    }
+
+    // Handle node entry checks (abort, draw, qsearch drop, TT probe, IIR) and dispatch on check state.
+    template <NodeMeta meta>
+    Eval searchInternal(SearchContext& context, SearchFrame* frame, int depth, int32_t alpha, int32_t beta) {
       ++context.nodes;
       if (context.mustAbort()) [[unlikely]] {
         context.aborted = true;
@@ -270,10 +596,9 @@ namespace bb::searching {
         return Eval(frame->getStaticScore(context.state, evalPolicy_), false);
       }
 
-      // Main logic.
       TTInfo ttInfo{};
-      assert(!meta.isSingularSearch || depth > 0);
-      if constexpr (!meta.isSingularSearch) {
+      assert(!meta.isReSearchRoot() || depth > 0);
+      if constexpr (!meta.isReSearchRoot()) {
         if constexpr (meta.isInternal()) {
           if (context.isDraw()) {
             return Eval(0, true);
@@ -290,237 +615,35 @@ namespace bb::searching {
         }
 
         if constexpr (meta.isInternal()) {
-          // Internal Iterative Reduction.
-          if (canApplyInternalIterativeReduction(depth, ttInfo.move)) {
+          if (depth >= config_.internalIterativeReductionDepth && !ttInfo.move) {
             --depth;
           }
-        } else if (ttInfo.move && !ttInfo.move.isViolentMove() && !frame->template isInCheck<meta.side>(context.state)) {
-          ttInfo.move = Move{};
         }
       }
 
-      Eval bestEval(alpha, false);
-      const Move prev1 = frame->getPrevMove(ply, 1);
-      const Move prev2 = frame->getPrevMove(ply, 2);
-      StagedMovePicker picker(ply, prev1, prev2, *historyHeuristics_, config_);
       const bool inCheck = frame->template isInCheck<meta.side>(context.state);
-      const int32_t staticScore = !inCheck ? frame->getStaticScore(context.state, evalPolicy_) : 0;
-      const int32_t correctStaticScore = !inCheck
-        ? frame->getCorrectStaticScore([&]() noexcept { return computeCorrectStaticScore<meta.side>(context.state, staticScore); })
-        : 0;
-      const bool isImproved = meta.isInternal() && !inCheck && frame->isImproving(ply, config_.improvingThreshold);
-      frame->isImproved = isImproved;
-      frame->isPVNode = meta.isPV || ttInfo.isPV;
+      return inCheck
+        ? searchNode<meta, true>(context, frame, ply, depth, alpha, beta, ttInfo)
+        : searchNode<meta, false>(context, frame, ply, depth, alpha, beta, ttInfo);
+    }
 
-
-      auto generateMoves = [&]() noexcept {
-        if (inCheck) {
-          context.state.template generateMoves<meta.side, false, true>(picker.moves());
-        } else {
-          context.state.template generateMoves<meta.side, meta.isQuiescence(), false>(picker.moves());
-        }
+    // Build a completed SearchResult from the current search statistics and PV line.
+    static SearchResult makeSearchResult(const SearchContext& context, int32_t score, Move move, std::span<const Move> pvLine) noexcept {
+      return SearchResult{
+        .score = score,
+        .move = move,
+        .pvLine = pvLine,
+        .nodes = context.nodes,
+        .searchingTime = {},
+        .probes = context.probes,
+        .hits = context.hits,
+        .plyReached = context.plyReached,
+        .aborted = false
       };
-
-      if constexpr (meta.isInternal()) {
-        if constexpr (!meta.isPV && !meta.isSingularSearch) {
-          // Disable when in check, or low material (zugzwang risk).
-          if (canApplyStaticPruning<meta.side>(context.state, inCheck, beta)) {
-
-            // Reverse Futility Pruning.
-            if (canApplyReverseFutilityPruning(depth, correctStaticScore, beta, isImproved)) {
-              const Eval eval(beta, false);
-              storeTT<false, TranspositionTable::ScoreType::LowerBound>(context, frame, depth, eval, ttInfo.move, inCheck);
-              return eval;
-            }
-
-            // Null Move Pruning. Disable near leaves. Disable consecutive null moves.
-            if constexpr (meta.canNullMove) {
-              if (canApplyNullMovePruning(depth, correctStaticScore, beta)) {
-                const int evalBonus = isImproved ? std::min(config_.nullMoveMaxEvalBonus, static_cast<int>((correctStaticScore - beta) / config_.nullMoveEvalDivisor)) : 0;
-                int reduction = config_.nullMoveBase + depth / config_.nullMoveDepthDivisor + evalBonus;
-                reduction = std::clamp(reduction, 1, depth - 1);
-                assert(depth - reduction >= 1);
-
-                MoveUndo undo = context.state.template makeMove<meta.side, true>(Move{}, evalPolicy_);
-                context.history.push(context.state.getHash());
-                Eval eval = searchChild<meta.flip().setCanNullMove(false)>(context, frame + 1, depth - reduction, beta - 1, beta);
-                context.history.pop();
-                context.state.template unmakeMove<meta.side, true>(Move{}, undo, evalPolicy_);
-
-                if (context.aborted) [[unlikely]] {
-                  return {};
-                }
-
-                if (eval.score >= beta) {
-                  if (isCheckmateScore(eval.score)) {
-                    eval.score = beta;
-                  }
-                  storeTT<false, TranspositionTable::ScoreType::LowerBound>(context, frame, depth, eval, ttInfo.move, inCheck);
-                  return eval;
-                }
-              }
-            }
-          }
-        }
-      } else if (!inCheck) {
-        // Quiescence search: stand-pat when not in check.
-        if (correctStaticScore >= beta) {
-          return Eval(beta, false);
-        }
-        bestEval.score = std::max(alpha, correctStaticScore);
-      }
-
-      // Lazy move generation. TT move has high chance to cut off.
-      const bool hasTTMove = !meta.isSingularSearch && ttInfo.move;
-      if (!hasTTMove) {
-        generateMoves();
-        if (picker.moves().empty()) {
-          if constexpr (meta.isInternal()) {
-            return Eval(inCheck ? evaluation::kCheckmateLossScore + ply : evaluation::kStalemateScore, false);
-          } else {
-            return inCheck ? Eval(evaluation::kCheckmateLossScore + ply, false) : bestEval;
-          }
-        }
-      }
-
-      // Main Search.
-      Move bestMove{};
-      int quietCount = 0;
-      size_t searchedMoves = 0;
-      size_t totalMoves = hasTTMove ? 1 : picker.moves().size();
-      CheckInfo checkInfo;
-      for (size_t moveIndex = 0; moveIndex < totalMoves; ++moveIndex) {
-        const auto picked = picker.pick<meta>(ttInfo.move, context.state, inCheck);
-        const Move move = picked.move;
-        if constexpr (meta.isSingularSearch) {
-          if (move == frame->excludedMove) {
-            continue;
-          }
-        }
-        frame->move = move;
-
-        // Forward pruning.
-        if constexpr (meta.isInternal() && !meta.isPV) {
-          const bool isViolent = move.isViolentMove();
-          if (!isViolent) {
-            ++quietCount;
-          }
-
-          if (!inCheck && searchedMoves > 0) {
-            if (picked.isQuiet()) {
-              // Late Move Pruning & Futility Pruning.
-              if ((canApplyLateMovePruning(depth, quietCount, isImproved, bestEval.score) ||
-                   canApplyFutilityPruning(depth, correctStaticScore, bestEval.score, isImproved)) &&
-                  !checkInfo.template givesCheck<meta.side, true>(context.state, move)) {
-                continue;
-              }
-            } else if (isViolent && canApplySeePruning(depth, move, picked.heuristicScore)) {
-              // SEE Pruning.
-              continue;
-            }
-          }
-        } else if constexpr (meta.isQuiescence()) {
-          // Prune bad violent move in queiscence search.
-          if (!inCheck && picked.isBadViolent()) {
-            break;
-          }
-        }
-
-        // Singular extension.
-        int extension = (inCheck ? 1 : 0);
-        if constexpr (meta.isInternal() && !meta.isSingularSearch) {
-          if (canApplySingularExtension(moveIndex, depth, ply, context.maxDepth, inCheck, ttInfo)) {
-            const int32_t singularBeta = std::max(evaluation::kCheckmateLossScore + 1, ttInfo.score - (config_.singularExtensionBase + depth * config_.singularExtensionMultiplier));
-            const int singularDepth = std::max(1, (depth - 1) / 2);
-
-            frame->excludedMove = move;
-            const Eval eval = searchInternal<meta.setPV(false).setCanNullMove(false).setSingularSearch(true)>(
-                context, frame, singularDepth, singularBeta - 1, singularBeta);
-            frame->excludedMove = Move{};
-            frame->move = move;
-            frame->isImproved = isImproved;
-            frame->isPVNode = meta.isPV || ttInfo.isPV;
-
-            if (context.aborted) [[unlikely]] {
-              return {};
-            }
-
-            if (eval.score < singularBeta) {
-              extension = canApplyDoubleExtension<meta.isPV>(eval.score, singularBeta) ? 2 : 1;
-            } else if (canApplyMultiCut(singularBeta, beta)) {
-              return Eval(singularBeta, false);
-            } else if (canApplyNegativeExtension(ttInfo.score, beta)) {
-              extension = -1;
-            }
-          }
-        }
-
-        // Search PVS if internal.
-        // Search full window if queiscence.
-        const bool isFirstMove = (searchedMoves++ == 0);
-        const MoveUndo undo = context.state.template makeMove<meta.side>(move, evalPolicy_);
-        ttTable_.prefetch(context.state.getHash());
-        context.history.push(context.state.getHash());
-        const Eval eval = [&]() -> Eval {
-          if constexpr (meta.isInternal()) {
-            return searchPVS<meta>(context, frame, depth, depth - 1 + extension, isFirstMove ? 0 : moveIndex, picked, bestEval.score, beta);
-          } else {
-            return searchChild<meta.flip().setPV(false)>(context, frame + 1, depth - 1, bestEval.score, beta);
-          }
-        }();
-        context.history.pop();
-        context.state.template unmakeMove<meta.side>(move, undo, evalPolicy_);
-
-        // Check deadline.
-        if (context.aborted) [[unlikely]] {
-          return {};
-        }
-
-        // Fail high.
-        if (eval.score >= beta) {
-          if constexpr (meta.isInternal() && !meta.isSingularSearch) {
-            recordCutoff<meta.side>(ply, depth, picker.moves(), moveIndex, move, undo.capturedPiece, prev1, prev2);
-            storeNode<meta, TranspositionTable::ScoreType::LowerBound>(context, frame, depth, eval, move, move, staticScore, inCheck);
-          }
-          return eval;
-        }
-
-        if (eval.score > bestEval.score) {
-          bestEval = eval;
-          if constexpr (meta.isInternal()) {
-            bestMove = move;
-            if constexpr (meta.isPV) {
-              pvTable_.update(ply, bestMove);
-            }
-          }
-        }
-
-        if constexpr (!meta.isSingularSearch) {
-          if (moveIndex == 0 && picker.moves().empty()) {
-            generateMoves();
-            totalMoves = picker.moves().size();
-            if (totalMoves > 1) {
-              picker.prepareAfterTTMove(ttInfo.move);
-            }
-          }
-        }
-      }
-      
-      // Fail low or improved alpha.
-      if constexpr (meta.isInternal() && !meta.isSingularSearch) {
-        const Move storedMove = bestMove ? bestMove : ttInfo.move;
-        if constexpr (meta.isPV) {
-          if (bestEval.score > alpha) {
-            storeNode<meta, TranspositionTable::ScoreType::Exact>(context, frame, depth, bestEval, storedMove, bestMove, staticScore, inCheck);
-            return bestEval;
-          }
-        }
-        storeNode<meta, TranspositionTable::ScoreType::UpperBound>(context, frame, depth, bestEval, storedMove, bestMove, staticScore, inCheck);
-      }
-      return bestEval;
     }
 
   public:
+    // Construct the search policy and precompute the LMR reduction table.
     explicit NegamaxSearchPolicy(EvalPolicy evalPolicy, NegamaxSearchConfig searchConfig, size_t transpositionTableSize)
       : evalPolicy_(std::move(evalPolicy)),
         config_(searchConfig),
@@ -534,6 +657,7 @@ namespace bb::searching {
       }
     }
 
+    // Reset all persistent search state (evaluation, TT, history, and root moves) for a new game.
     void reset() {
       evalPolicy_.reset();
       ttTable_.clear();
@@ -542,14 +666,16 @@ namespace bb::searching {
       drawHistoryIndex_ = 0;
     }
 
+    // Reset per-turn state (evaluation cache and root moves) while keeping TT and history.
     void resetTurn() {
       evalPolicy_.reset();
       rootMoves_.clear();
     }
 
+    // Run a root aspiration-window search for the given side and depth.
     template <Side side>
     SearchResult search(BoardState& state, const SearchParam& param) {
-      constexpr NodeMeta meta(side, NodeMeta::NodeType::Internal, true, true, false);
+      constexpr NodeMeta meta(side, NodeMeta::NodeType::Internal, true, NodeMeta::NullMoveMode::Allowed, false);
       SearchFrame* frame = frames_.data();
 
       // Lazy move generation.
@@ -558,7 +684,7 @@ namespace bb::searching {
         historyHeuristics_->clearKillers();
         ttTable_.age();
         drawHistoryIndex_ = std::max(0, static_cast<int>(param.history.size()) - 1 - state.getHalfmove());
-        
+
         // Always call evaluate to sync NNUE state. Otherwise it desyncs in make/unmake.
         // TODO: Fix this brittle design.
         frame->clear();
@@ -581,35 +707,19 @@ namespace bb::searching {
         .aborted = false
       };
 
-      // Check checkmate and stalemate.
       const bool inCheck = *frame->inCheck;
       if (rootMoves_.empty()) [[unlikely]] {
         const int32_t score = inCheck ? evaluation::kCheckmateLossScore : evaluation::kStalemateScore;
-        return SearchResult{
-          .score = score,
-          .move = Move{},
-          .pvLine = {},
-          .nodes = context.nodes,
-          .searchingTime = {},
-          .probes = context.probes,
-          .hits = context.hits,
-          .plyReached = context.plyReached,
-          .aborted = false
-        };
+        return makeSearchResult(context, score, Move{}, {});
       }
 
-      // Root node invariants: ply is guaranteed 0, prev1 and prev2 are empty.
-      constexpr int ply = 0;
       TTInfo ttInfo = probeTT<meta>(context, frame, context.maxDepth, 0, 0);
-
-      // Aspiration window.
       const int32_t ttScore = (ttInfo.type != TTInfo::Type::None ? ttInfo.score : 0);
       AspirationWindow window(context.maxDepth, ttScore, config_.aspirationWindow, config_.aspirationWindowDivisor);
 
       StagedMovePicker picker(0, {}, {}, *historyHeuristics_, config_);
       picker.moves() = rootMoves_;
 
-      // Search for the best move.
       for (;;) {
         Eval bestEval(window.alpha(), false);
         Move bestMove{};
@@ -618,30 +728,27 @@ namespace bb::searching {
         picker.rePick();
         const size_t totalMoves = picker.moves().size();
         for (size_t moveIndex = 0; moveIndex < totalMoves; ++moveIndex) {
-          const auto picked = picker.pick<meta>(ttInfo.move, state, inCheck);
+          const auto picked = picker.pick<meta, false>(ttInfo.move, state);
           const Move move = picked.move;
 
-          const MoveUndo undo = state.template makeMove<side>(move, evalPolicy_);
-          context.history.push(state.getHash());
-          frame->move = move;
-
-          const int depth = context.maxDepth;
-          const Eval eval = searchPVS<meta>(context, frame, depth, depth - 1 + (inCheck ? 1 : 0), moveIndex, picked, bestEval.score, window.beta());
-
-          context.history.pop();
-          state.template unmakeMove<side>(move, undo, evalPolicy_);
+          Piece capturedPiece = NoPiece;
+          const Eval eval = withMove<side, false>(context, frame, move, [&](const MoveUndo& undo) {
+            capturedPiece = undo.capturedPiece;
+            return inCheck
+              ? searchPVS<meta, true, true>(context, frame, context.maxDepth, context.maxDepth, moveIndex, picked, bestEval.score, window.beta())
+              : searchPVS<meta, true, false>(context, frame, context.maxDepth, context.maxDepth - 1, moveIndex, picked, bestEval.score, window.beta());
+          });
 
           if (context.aborted) [[unlikely]] {
             return SearchResult{.aborted = true};
           }
 
-          // Check cutoff.
           if (eval.score > bestEval.score) {
             bestEval = eval;
             bestMove = move;
             pvTable_.update(0, bestMove);
             if (bestEval.score >= window.beta()) {
-              recordCutoff<meta.side>(ply, context.maxDepth, picker.moves(), moveIndex, move, undo.capturedPiece, Move{}, Move{});
+              recordCutoff<meta.side>(0, context.maxDepth, picker.moves(), moveIndex, move, capturedPiece, Move{}, Move{});
               ttInfo.move = bestMove;
               break;
             }
@@ -652,25 +759,12 @@ namespace bb::searching {
           continue;
         }
 
-        // Update TT and PV.
         if (!bestMove) {
-          // Not reachable, because it can not fail lower on checkmate in 0.
-          // But just in case...
           bestMove = picker.moves()[0];
         }
         bestEval.isUnreliable = false;
         storeTT<true, TranspositionTable::ScoreType::Exact>(context, frame, context.maxDepth, bestEval, bestMove, inCheck);
-        return SearchResult{
-          .score = bestEval.score,
-          .move = bestMove,
-          .pvLine = pvTable_.line(0),
-          .nodes = context.nodes,
-          .searchingTime = {},
-          .probes = context.probes,
-          .hits = context.hits,
-          .plyReached = context.plyReached,
-          .aborted = false
-        };
+        return makeSearchResult(context, bestEval.score, bestMove, pvTable_.line(0));
       }
     }
   };

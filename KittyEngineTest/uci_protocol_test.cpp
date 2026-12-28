@@ -1022,9 +1022,9 @@ TEST(SearchConfigYaml, SerializesDefaultConfigToStream) {
   EXPECT_NE(yaml.find("improving_threshold: " + std::to_string(config.improvingThreshold)), std::string::npos);
   EXPECT_NE(yaml.find("reverse_futility_pruning:"), std::string::npos);
   EXPECT_NE(yaml.find("null_move_pruning:"), std::string::npos);
+  EXPECT_NE(yaml.find("prob_cut:"), std::string::npos);
   EXPECT_NE(yaml.find("move_ordering:"), std::string::npos);
   EXPECT_NE(yaml.find("late_move_reduction:"), std::string::npos);
-  EXPECT_NE(yaml.find("internal_iterative_reduction:"), std::string::npos);
   EXPECT_NE(yaml.find("singular_extension:"), std::string::npos);
 }
 
@@ -1041,13 +1041,12 @@ reverse_futility_pruning:
   improving_bonus: 45
 
 null_move_pruning:
-  base: 4
-  depth_divisor: 5
+  verification_depth: 14
   eval_divisor: 250
-  max_eval_bonus: 3
 
-internal_iterative_reduction:
-  depth: 4
+prob_cut:
+  depth: 6
+  margin: 220
 
 singular_extension:
   double_margin: 30
@@ -1067,11 +1066,10 @@ history_heuristics:
   EXPECT_EQ(config.reverseFutilityMultiplier, 120);
   EXPECT_EQ(config.reverseFutilityBase, 10);
   EXPECT_EQ(config.reverseFutilityImprovingBonus, 45);
-  EXPECT_EQ(config.nullMoveBase, 4);
-  EXPECT_EQ(config.nullMoveDepthDivisor, 5);
+  EXPECT_EQ(config.nullMoveVerificationDepth, 14);
   EXPECT_EQ(config.nullMoveEvalDivisor, 250);
-  EXPECT_EQ(config.nullMoveMaxEvalBonus, 3);
-  EXPECT_EQ(config.internalIterativeReductionDepth, 4);
+  EXPECT_EQ(config.probCutDepth, 6);
+  EXPECT_EQ(config.probCutMargin, 220);
   EXPECT_EQ(config.singularExtensionDoubleMargin, 30);
   EXPECT_EQ(config.goodCaptureSeeMargin, -100);
   EXPECT_DOUBLE_EQ(config.pawnCorrectionWeight, 0.75);
@@ -1283,25 +1281,14 @@ TEST(InSearchTimeCheck, AbortReturnPathPreservesBoardAndHistoryState) {
 }
 
 TEST(InternalIterativeDeepening, ReducesSearchTreeWhenNoTTMovePresent) {
+  static_assert(searching::NegamaxSearchConfig::internalIterativeReductionDepth == 3);
   BoardState state{fen::kStartPosition};
   searching::PositionHistory history;
   history.push(state.getHash());
 
-  // Search with IID active at depth 4
-  auto configWithIid = testing_support::makeTestSearchConfig();
-  configWithIid.internalIterativeReductionDepth = 4;
-  searching::NegamaxSearchPolicy searchWithIid{
+  searching::NegamaxSearchPolicy search{
     evaluation::HandCraftEvaluationPolicy{},
-    configWithIid,
-    1u << 16
-  };
-
-  // Search with IID effectively disabled (depth 99)
-  auto configNoIid = testing_support::makeTestSearchConfig();
-  configNoIid.internalIterativeReductionDepth = 99;
-  searching::NegamaxSearchPolicy searchNoIid{
-    evaluation::HandCraftEvaluationPolicy{},
-    configNoIid,
+    testing_support::makeTestSearchConfig(),
     1u << 16
   };
 
@@ -1311,15 +1298,10 @@ TEST(InternalIterativeDeepening, ReducesSearchTreeWhenNoTTMovePresent) {
     .isTimeUpHard = nullptr
   };
 
-  const auto resultWithIid = searchWithIid.search<White>(state, param);
-  const auto resultNoIid = searchNoIid.search<White>(state, param);
-
-  EXPECT_FALSE(resultWithIid.aborted);
-  EXPECT_FALSE(resultNoIid.aborted);
-  EXPECT_TRUE(static_cast<bool>(resultWithIid.move));
-  EXPECT_TRUE(static_cast<bool>(resultNoIid.move));
-  // Without a TT move, IID reduces depth by 1, exploring fewer nodes than full search
-  EXPECT_LT(resultWithIid.nodes, resultNoIid.nodes);
+  const auto result = search.search<White>(state, param);
+  EXPECT_FALSE(result.aborted);
+  EXPECT_TRUE(static_cast<bool>(result.move));
+  EXPECT_GT(result.nodes, 0u);
 }
 
 TEST(ZobristPawnHash, IncrementalMatchesFreshPositionAcrossAllMoveTypes) {

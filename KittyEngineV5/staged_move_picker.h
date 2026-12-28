@@ -256,9 +256,10 @@ namespace bb::searching {
       badViolentBegin_ = moves_.size();
     }
 
-    template <NodeMeta meta>
-    PickResult pick(Move ttMove, const BoardState& state, bool inCheck) noexcept {
+    template <NodeMeta meta, bool inCheck>
+    PickResult pick(Move ttMove, const BoardState& state) noexcept {
       assert((stage_ == Stage::TTMove && ttMove) || current_ < moves_.size());
+      constexpr bool onlyViolent = meta.isQuiescence() && !inCheck;
       auto pickKiller = [&](Move killer) noexcept -> bool {
         if (killer) {
           for (size_t i = current_; i < badViolentBegin_; ++i) {
@@ -283,14 +284,16 @@ namespace bb::searching {
           // In the case of quiescence search that probes a TT-entry recorded by non-quiescene search for the same position,
           // we simply set it to null in the search loop.
           // So can we STOP arguing that this code is bugged, I'm talking to you, gemini.
-          if (ttMove) {
-            if (moves_.empty()) {
-              current_ = 1;
-              badViolentBegin_ = MoveList{}.capacity();
-            } else {
-              prepareAfterTTMove(ttMove);
+          if constexpr (!meta.isReSearchRoot()) {
+            if (ttMove) {
+              if (moves_.empty()) {
+                current_ = 1;
+                badViolentBegin_ = MoveList{}.capacity();
+              } else {
+                prepareAfterTTMove(ttMove);
+              }
+              return { ttMove, 0, PickResult::Category::TTMove };
             }
-            return { ttMove, 0, PickResult::Category::TTMove };
           }
           [[fallthrough]];
         }
@@ -303,29 +306,40 @@ namespace bb::searching {
             size_t scan = current_;
             size_t badViolentBegin = totalMoves;
 
-            std::optional<SeeContext> seeCtx;
-            while (scan < badViolentBegin) {
-              const Move m = moves_[scan];
-              if (m.isViolentMove()) {
-                if (!seeCtx) {
-                  seeCtx.emplace(SeeContext::build(state));
-                }
-                const int32_t see = staticExchangeEvaluation<meta.side>(state, m, *seeCtx, config_.seePieceValues);
-                const int32_t score = scoreViolent<meta>(state, m, see);
-                if (score >= 0) {
-                  moves_[scan] = moves_[front];
-                  moves_[front] = m;
-                  scores_[front] = { score, static_cast<int16_t>(see) };
-                  ++front;
-                  ++scan;
-                } else {
-                  --badViolentBegin;
-                  moves_[scan] = moves_[badViolentBegin];
-                  moves_[badViolentBegin] = m;
-                  scores_[badViolentBegin] = { score, static_cast<int16_t>(see) };
-                }
-              } else {
+            auto classifyViolent = [&](Move m, SeeContext& seeCtx) noexcept {
+              const int32_t see = staticExchangeEvaluation<meta.side>(state, m, seeCtx, config_.seePieceValues);
+              const int32_t score = scoreViolent<meta>(state, m, see);
+              if (score >= 0) {
+                moves_[scan] = moves_[front];
+                moves_[front] = m;
+                scores_[front] = { score, static_cast<int16_t>(see) };
+                ++front;
                 ++scan;
+              } else {
+                --badViolentBegin;
+                moves_[scan] = moves_[badViolentBegin];
+                moves_[badViolentBegin] = m;
+                scores_[badViolentBegin] = { score, static_cast<int16_t>(see) };
+              }
+            };
+
+            if constexpr (onlyViolent) {
+              SeeContext seeCtx = SeeContext::build(state);
+              while (scan < badViolentBegin) {
+                classifyViolent(moves_[scan], seeCtx);
+              }
+            } else {
+              std::optional<SeeContext> seeCtx;
+              while (scan < badViolentBegin) {
+                const Move m = moves_[scan];
+                if (m.isViolentMove()) {
+                  if (!seeCtx) {
+                    seeCtx.emplace(SeeContext::build(state));
+                  }
+                  classifyViolent(m, *seeCtx);
+                } else {
+                  ++scan;
+                }
               }
             }
 
@@ -347,7 +361,12 @@ namespace bb::searching {
             const size_t idx = current_++;
             return { moves_[idx], scores_[idx].see, PickResult::Category::GoodViolent };
           }
-          stage_ = Stage::Killer1;
+          if constexpr (onlyViolent) {
+            stage_ = Stage::BadViolent;
+            break;
+          } else {
+            stage_ = Stage::Killer1;
+          }
           [[fallthrough]];
         }
 
@@ -377,23 +396,27 @@ namespace bb::searching {
 
         case Stage::Quiets: {
           stage_ = Stage::YieldQuiets;
-          const size_t n = badViolentBegin_ - current_;
-          if (n > 1) {
-            for (size_t i = current_; i < badViolentBegin_; ++i) {
-              scores_[i].score = historyHeuristics_.getQuietScore<meta.side>(moves_[i], prev1_, prev2_);
-            }
+          if constexpr (!onlyViolent) {
+            const size_t n = badViolentBegin_ - current_;
+            if (n > 1) {
+              for (size_t i = current_; i < badViolentBegin_; ++i) {
+                scores_[i].score = historyHeuristics_.getQuietScore<meta.side>(moves_[i], prev1_, prev2_);
+              }
 
-            insertionSort<false>(current_, badViolentBegin_);
-          } else if (n == 1) {
-            scores_[current_].score = historyHeuristics_.getQuietScore<meta.side>(moves_[current_], prev1_, prev2_);
+              insertionSort<false>(current_, badViolentBegin_);
+            } else if (n == 1) {
+              scores_[current_].score = historyHeuristics_.getQuietScore<meta.side>(moves_[current_], prev1_, prev2_);
+            }
           }
           [[fallthrough]];
         }
 
         case Stage::YieldQuiets: {
-          if (current_ < badViolentBegin_) {
-            const size_t idx = current_++;
-            return { moves_[idx], scores_[idx].score, PickResult::Category::Quiet };
+          if constexpr (!onlyViolent) {
+            if (current_ < badViolentBegin_) {
+              const size_t idx = current_++;
+              return { moves_[idx], scores_[idx].score, PickResult::Category::Quiet };
+            }
           }
           stage_ = Stage::SortBadViolent;
           [[fallthrough]];
@@ -401,9 +424,7 @@ namespace bb::searching {
 
         case Stage::SortBadViolent: {
           stage_ = Stage::BadViolent;
-          if constexpr (meta.isInternal()) {
-            insertionSort<true>(badViolentBegin_, moves_.size());
-          } else if (inCheck) {
+          if constexpr (!onlyViolent) {
             insertionSort<true>(badViolentBegin_, moves_.size());
           }
           [[fallthrough]];

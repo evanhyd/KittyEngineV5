@@ -13,7 +13,7 @@ namespace bb::searching {
   struct NegamaxSearchConfig {
     // Aspiration Window
     int32_t aspirationWindow;
-    int32_t aspirationWindowDivisor;
+    static constexpr int32_t aspirationWindowDivisor = 6;
 
     // Reverse Futility Pruning (Static Null Move Pruning)
     static constexpr int reverseFutilityDepth = 7;
@@ -23,10 +23,15 @@ namespace bb::searching {
 
     // Null Move Pruning
     static constexpr int nullMoveDepth = 3;
-    int nullMoveBase;
-    int nullMoveDepthDivisor;
+    static constexpr int nullMoveBase = 6;
+    static constexpr int nullMoveDepthDivisor = 5;
+    int nullMoveVerificationDepth = 12;
     int32_t nullMoveEvalDivisor;
-    int nullMoveMaxEvalBonus;
+
+    // ProbCut
+    int probCutDepth = 5;
+    static constexpr int probCutReduction = 4;
+    int32_t probCutMargin = 200;
 
     // Futility Pruning
     static constexpr int futilityDepth = 6;
@@ -47,8 +52,7 @@ namespace bb::searching {
 
     // Late Move Pruning
     static constexpr int lateMovePruningDepth = 6;
-    int lateMovePruningMultiplier;
-    int lateMovePruningBase;
+    static constexpr int lateMovePruningBase = 3;
 
     // Late Move Reductions
     static constexpr int lateMoveReductionDepth = 3;
@@ -58,12 +62,11 @@ namespace bb::searching {
     double lateMoveReductionHistoryB;
 
     // Internal Iterative Reduction
-    int internalIterativeReductionDepth;
+    static constexpr int internalIterativeReductionDepth = 3;
 
     // Singular Extension
-    int singularExtensionDepth;
+    static constexpr int singularExtensionDepth = 9;
     static constexpr int singularExtensionDepthMargin = 3;
-    int32_t singularExtensionMultiplier;
     int32_t singularExtensionBase;
     int32_t singularExtensionDoubleMargin;
 
@@ -86,17 +89,17 @@ namespace bb::searching {
       std::format_to(std::back_inserter(out),
         "# KittyEngine Negamax Search Configuration\n"
         "aspiration_window: {}\n"
-        "aspiration_window_divisor: {}\n"
         "improving_threshold: {}\n\n"
         "reverse_futility_pruning:\n"
         "  multiplier: {}\n"
         "  base: {}\n"
         "  improving_bonus: {}\n\n"
         "null_move_pruning:\n"
-        "  base: {}\n"
-        "  depth_divisor: {}\n"
-        "  eval_divisor: {}\n"
-        "  max_eval_bonus: {}\n\n"
+        "  verification_depth: {}\n"
+        "  eval_divisor: {}\n\n"
+        "prob_cut:\n"
+        "  depth: {}\n"
+        "  margin: {}\n\n"
         "futility_pruning:\n"
         "  multiplier: {}\n"
         "  base: {}\n"
@@ -111,19 +114,12 @@ namespace bb::searching {
         "see_pruning:\n"
         "  multiplier: {}\n"
         "  base: {}\n\n"
-        "late_move_pruning:\n"
-        "  multiplier: {}\n"
-        "  base: {}\n\n"
         "late_move_reduction:\n"
         "  base: {}\n"
         "  divisor: {}\n"
         "  history_k: {}\n"
         "  history_b: {}\n\n"
-        "internal_iterative_reduction:\n"
-        "  depth: {}\n\n"
         "singular_extension:\n"
-        "  depth: {}\n"
-        "  multiplier: {}\n"
         "  base: {}\n"
         "  double_margin: {}\n\n"
         "history_heuristics:\n"
@@ -133,15 +129,14 @@ namespace bb::searching {
         "  max_capture_history: {}\n"
         "  pawn_correction_weight: {}\n",
         aspirationWindow,
-        aspirationWindowDivisor,
         improvingThreshold,
         reverseFutilityMultiplier,
         reverseFutilityBase,
         reverseFutilityImprovingBonus,
-        nullMoveBase,
-        nullMoveDepthDivisor,
+        nullMoveVerificationDepth,
         nullMoveEvalDivisor,
-        nullMoveMaxEvalBonus,
+        probCutDepth,
+        probCutMargin,
         futilityMultiplier,
         futilityBase,
         futilityImprovingBonus,
@@ -152,15 +147,10 @@ namespace bb::searching {
         seePieceValues[Queen],
         seePruningMultiplier,
         seePruningBase,
-        lateMovePruningMultiplier,
-        lateMovePruningBase,
         lateMoveReductionBase,
         lateMoveReductionDivisor,
         lateMoveReductionHistoryK,
         lateMoveReductionHistoryB,
-        internalIterativeReductionDepth,
-        singularExtensionDepth,
-        singularExtensionMultiplier,
         singularExtensionBase,
         singularExtensionDoubleMargin,
         maxQuietHistory,
@@ -231,9 +221,7 @@ namespace bb::searching {
         const std::string_view section = currentSection;
 
         // Top-level
-        if (matchesKey(section, rawKey, "aspirationwindowdivisor")) {
-          parseValue(rawVal, aspirationWindowDivisor);
-        } else if (matchesKey(section, rawKey, "aspirationwindow")) {
+        if (matchesKey(section, rawKey, "aspirationwindow")) {
           parseValue(rawVal, aspirationWindow);
         } else if (matchesKey(section, rawKey, "improvingthreshold")) {
           parseValue(rawVal, improvingThreshold);
@@ -247,14 +235,16 @@ namespace bb::searching {
           parseValue(rawVal, reverseFutilityImprovingBonus);
         }
         // NMP
-        else if (matchesKey(section, rawKey, "nullmovepruningbase")) {
-          parseValue(rawVal, nullMoveBase);
-        } else if (matchesKey(section, rawKey, "nullmovepruningdepthdivisor")) {
-          parseValue(rawVal, nullMoveDepthDivisor);
+        else if (matchesKey(section, rawKey, "nullmovepruningverificationdepth")) {
+          parseValue(rawVal, nullMoveVerificationDepth);
         } else if (matchesKey(section, rawKey, "nullmovepruningevaldivisor")) {
           parseValue(rawVal, nullMoveEvalDivisor);
-        } else if (matchesKey(section, rawKey, "nullmovepruningmaxevalbonus")) {
-          parseValue(rawVal, nullMoveMaxEvalBonus);
+        }
+        // ProbCut
+        else if (matchesKey(section, rawKey, "probcutdepth")) {
+          parseValue(rawVal, probCutDepth);
+        } else if (matchesKey(section, rawKey, "probcutmargin")) {
+          parseValue(rawVal, probCutMargin);
         }
         // FP
         else if (matchesKey(section, rawKey, "futilitypruningmultiplier")) {
@@ -284,12 +274,6 @@ namespace bb::searching {
         } else if (matchesKey(section, rawKey, "seepruningbase")) {
           parseValue(rawVal, seePruningBase);
         }
-        // LMP
-        else if (matchesKey(section, rawKey, "latemovepruningmultiplier")) {
-          parseValue(rawVal, lateMovePruningMultiplier);
-        } else if (matchesKey(section, rawKey, "latemovepruningbase")) {
-          parseValue(rawVal, lateMovePruningBase);
-        }
         // LMR
         else if (matchesKey(section, rawKey, "latemovereductionbase")) {
           parseValue(rawVal, lateMoveReductionBase);
@@ -300,16 +284,8 @@ namespace bb::searching {
         } else if (matchesKey(section, rawKey, "latemovereductionhistoryb")) {
           parseValue(rawVal, lateMoveReductionHistoryB);
         }
-        // Internal Iterative Reduction
-        else if (matchesKey(section, rawKey, "internaliterativereductiondepth")) {
-          parseValue(rawVal, internalIterativeReductionDepth);
-        }
         // Singular Extension
-        else if (matchesKey(section, rawKey, "singularextensiondepth")) {
-          parseValue(rawVal, singularExtensionDepth);
-        } else if (matchesKey(section, rawKey, "singularextensionmultiplier")) {
-          parseValue(rawVal, singularExtensionMultiplier);
-        } else if (matchesKey(section, rawKey, "singularextensionbase")) {
+        else if (matchesKey(section, rawKey, "singularextensionbase")) {
           parseValue(rawVal, singularExtensionBase);
         } else if (matchesKey(section, rawKey, "singularextensiondoublemargin")) {
           parseValue(rawVal, singularExtensionDoubleMargin);
