@@ -36,12 +36,28 @@ namespace bb::searching {
       return static_cast<int>(frame - frames_.data());
     }
 
-    // Apply correction history and 50-move scaling to the raw static score.
+    // Apply 50-move scale. The score diminishes as it approaches to the 50 moves rule.
+    static int32_t scaleStaticScore(const BoardState& state, int32_t staticScore) noexcept {
+      return staticScore * (200 - state.getHalfmove()) / 200;
+    }
+
+    // Apply 50-move scaling and correction history to the raw static score.
     template <Side side>
     int32_t computeCorrectStaticScore(const BoardState& state, int32_t staticScore) const noexcept {
-      const int32_t corrected = staticScore + historyHeuristics_->template getPawnCorrection<side>(state.getPawnHash());
-      const int32_t scaled = corrected * (200 - state.getHalfmove()) / 200;
-      return clampToNonMateScore(scaled);
+      const int32_t corrected = scaleStaticScore(state, staticScore) + historyHeuristics_->template getPawnCorrection<side>(state.getPawnHash());
+      return clampToNonMateScore(corrected);
+    }
+
+    // Apply TT score to tighten bound for non-mate score.
+    static int32_t computeTTCorrectStaticScore(int32_t correctStaticScore, const TTInfo& ttInfo) noexcept {
+      if (ttInfo.scoreType != TranspositionTable::ScoreType::None && !isCheckmateScore(ttInfo.score)) {
+        if (ttInfo.scoreType == TranspositionTable::ScoreType::Exact ||
+            (ttInfo.scoreType == TranspositionTable::ScoreType::LowerBound && ttInfo.score > correctStaticScore) ||
+            (ttInfo.scoreType == TranspositionTable::ScoreType::UpperBound && ttInfo.score < correctStaticScore)) {
+          return ttInfo.score;
+        }
+      }
+      return correctStaticScore;
     }
 
     // Update history heuristics after a beta cutoff.
@@ -86,7 +102,7 @@ namespace bb::searching {
       storeTT<meta.isPV, scoreType>(context, frame, depth, eval, storedMove, inCheck);
       if constexpr (!inCheck) {
         if (!eval.isUnreliable && !isCheckmateScore(eval.score) && !(bestMove && bestMove.isViolentMove())) {
-          historyHeuristics_->template updatePawnCorrection<meta.side, scoreType>(context.state.getPawnHash(), depth, eval.score - staticScore);
+          historyHeuristics_->template updatePawnCorrection<meta.side, scoreType>(context.state.getPawnHash(), depth, eval.score - scaleStaticScore(context.state, staticScore));
         }
       }
     }
@@ -213,9 +229,9 @@ namespace bb::searching {
         }
       }
 
-      // If within window, full search. Non-PV stops after proving improvement.
+      // If scout beats alpha on a PV node, re-search with full window even when above beta.
       if constexpr (meta.isPV) {
-        if (!context.aborted && alpha < eval.score && eval.score < beta) {
+        if (!context.aborted && eval.score > alpha) {
           eval = searchChild<childMeta.setPV(true)>(context, frame + 1, childDepth, alpha, beta);
         }
       }
@@ -328,7 +344,7 @@ namespace bb::searching {
         if (depth <= config_.reverseFutilityDepth) {
           const int32_t margin = config_.reverseFutilityMultiplier * depth + config_.reverseFutilityBase + (isImproved ? 0 : config_.reverseFutilityImprovingBonus);
           if (correctStaticScore >= beta + margin) {
-            outEval = Eval(beta, false);
+            outEval = Eval(std::max(beta, (correctStaticScore + beta) / 2), false);
             storeTT<false, TranspositionTable::ScoreType::LowerBound>(context, frame, depth, outEval, ttInfo.move, false);
             return true;
           }
@@ -402,13 +418,13 @@ namespace bb::searching {
     // Decide whether a non-PV move can be pruned by LMP, futility pruning, or SEE pruning.
     template <Side side>
     bool canPruneMove(const BoardState& state, int depth, int quietCount, bool isImproved,
-                      int32_t correctStaticScore, int32_t bestScore,
+                      int32_t correctStaticScore, int32_t alpha, int32_t bestScore,
                       const StagedMovePicker::PickResult& picked, CheckInfo& checkInfo) const noexcept {
       if (picked.isQuiet()) {
         const bool lmp = depth <= config_.lateMovePruningDepth &&
                          quietCount >= (depth * depth + config_.lateMovePruningBase) * (isImproved ? 2 : 1);
         const bool futility = depth <= config_.futilityDepth &&
-                              correctStaticScore + config_.futilityMultiplier * depth + config_.futilityBase + (isImproved ? config_.futilityImprovingBonus : 0) <= bestScore;
+                              correctStaticScore + config_.futilityMultiplier * depth + config_.futilityBase + (isImproved ? config_.futilityImprovingBonus : 0) <= alpha;
         return (lmp || futility) && !isCheckmateScore(bestScore) && !checkInfo.template givesCheck<side, true>(state, picked.move);
       }
       return picked.move.isViolentMove() &&
@@ -421,13 +437,16 @@ namespace bb::searching {
     template <NodeMeta meta, bool inCheck>
     Eval searchNode(SearchContext& context, SearchFrame* frame, int ply, int depth,
                     int32_t alpha, int32_t beta, TTInfo ttInfo) {
+      if constexpr (meta.isInternal() && !meta.isPV) {
+        assert(beta == alpha + 1);
+      }
       if constexpr (meta.isQuiescence() && !inCheck) {
         if (ttInfo.move && !ttInfo.move.isViolentMove()) {
           ttInfo.move = Move{};
         }
       }
 
-      Eval bestEval(alpha, false);
+      Eval bestEval(kNoBestScore, false);
       int32_t staticScore = 0;
       int32_t correctStaticScore = 0;
       bool isImproved = false;
@@ -437,6 +456,9 @@ namespace bb::searching {
         correctStaticScore = frame->getCorrectStaticScore([&]() noexcept {
           return computeCorrectStaticScore<meta.side>(context.state, staticScore);
         });
+        if constexpr (!meta.isPV && !meta.isReSearchRoot()) {
+          correctStaticScore = computeTTCorrectStaticScore(correctStaticScore, ttInfo);
+        }
       }
 
       if constexpr (meta.isInternal()) {
@@ -454,9 +476,10 @@ namespace bb::searching {
         }
       } else if constexpr (!inCheck) {
         if (correctStaticScore >= beta) {
-          return Eval(beta, false);
+          return Eval(correctStaticScore, false);
         }
-        bestEval.score = std::max(alpha, correctStaticScore);
+        bestEval = Eval(correctStaticScore, false);
+        alpha = std::max(alpha, correctStaticScore);
       }
 
       // Move picker and lazy move generation.
@@ -503,7 +526,7 @@ namespace bb::searching {
               ++quietCount;
             }
             if (searchedMoves > 0 &&
-                canPruneMove<meta.side>(context.state, depth, quietCount, isImproved, correctStaticScore, bestEval.score, picked, checkInfo)) {
+                canPruneMove<meta.side>(context.state, depth, quietCount, isImproved, correctStaticScore, alpha, bestEval.score, picked, checkInfo)) {
               continue;
             }
           } else if constexpr (meta.isQuiescence()) {
@@ -528,9 +551,9 @@ namespace bb::searching {
         const Eval eval = withMove<meta.side, false>(context, frame, move, [&](const MoveUndo& undo) {
           capturedPiece = undo.capturedPiece;
           if constexpr (meta.isInternal()) {
-            return searchPVS<meta, false, inCheck>(context, frame, depth, depth - 1 + extension, isFirstMove ? 0 : moveIndex, picked, bestEval.score, beta);
+            return searchPVS<meta, false, inCheck>(context, frame, depth, depth - 1 + extension, isFirstMove ? 0 : moveIndex, picked, alpha, beta);
           } else {
-            return searchChild<meta.flip().setPV(false)>(context, frame + 1, depth - 1, bestEval.score, beta);
+            return searchChild<meta.flip().setPV(false)>(context, frame + 1, depth - 1, alpha, beta);
           }
         });
 
@@ -538,21 +561,22 @@ namespace bb::searching {
           return {};
         }
 
-        // Fail high.
-        if (eval.score >= beta) {
-          if constexpr (meta.isInternal() && !meta.isReSearchRoot()) {
-            recordCutoff<meta.side>(ply, depth, picker.moves(), moveIndex, move, capturedPiece, prev1, prev2);
-            storeNode<meta, TranspositionTable::ScoreType::LowerBound, inCheck>(context, frame, depth, eval, move, move, staticScore);
-          }
-          return eval;
-        }
-
         if (eval.score > bestEval.score) {
           bestEval = eval;
-          if constexpr (meta.isInternal()) {
-            bestMove = move;
-            if constexpr (meta.isPV) {
-              pvTable_.update(ply, bestMove);
+          if (eval.score >= beta) {
+            if constexpr (meta.isInternal() && !meta.isReSearchRoot()) {
+              recordCutoff<meta.side>(ply, depth, picker.moves(), moveIndex, move, capturedPiece, prev1, prev2);
+              storeNode<meta, TranspositionTable::ScoreType::LowerBound, inCheck>(context, frame, depth, bestEval, move, move, staticScore);
+            }
+            return bestEval;
+          }
+          if constexpr (meta.isPV || meta.isQuiescence()) {
+            if (eval.score > alpha) {
+              alpha = eval.score;
+              if constexpr (meta.isPV) {
+                bestMove = move;
+                pvTable_.update(ply, bestMove);
+              }
             }
           }
         }
@@ -570,14 +594,14 @@ namespace bb::searching {
 
       // Fail low or improved alpha.
       if constexpr (meta.isInternal() && !meta.isReSearchRoot()) {
-        const Move storedMove = bestMove ? bestMove : ttInfo.move;
+        assert(bestEval.score > kNoBestScore);
         if constexpr (meta.isPV) {
-          if (bestEval.score > alpha) {
-            storeNode<meta, TranspositionTable::ScoreType::Exact, inCheck>(context, frame, depth, bestEval, storedMove, bestMove, staticScore);
+          if (bestMove) {
+            storeNode<meta, TranspositionTable::ScoreType::Exact, inCheck>(context, frame, depth, bestEval, bestMove, bestMove, staticScore);
             return bestEval;
           }
         }
-        storeNode<meta, TranspositionTable::ScoreType::UpperBound, inCheck>(context, frame, depth, bestEval, storedMove, bestMove, staticScore);
+        storeNode<meta, TranspositionTable::ScoreType::UpperBound, inCheck>(context, frame, depth, bestEval, ttInfo.move, Move{}, staticScore);
       }
       return bestEval;
     }
@@ -721,7 +745,8 @@ namespace bb::searching {
       picker.moves() = rootMoves_;
 
       for (;;) {
-        Eval bestEval(window.alpha(), false);
+        int32_t alpha = window.alpha();
+        Eval bestEval(kNoBestScore, false);
         Move bestMove{};
         pvTable_.clear(0);
 
@@ -735,8 +760,8 @@ namespace bb::searching {
           const Eval eval = withMove<side, false>(context, frame, move, [&](const MoveUndo& undo) {
             capturedPiece = undo.capturedPiece;
             return inCheck
-              ? searchPVS<meta, true, true>(context, frame, context.maxDepth, context.maxDepth, moveIndex, picked, bestEval.score, window.beta())
-              : searchPVS<meta, true, false>(context, frame, context.maxDepth, context.maxDepth - 1, moveIndex, picked, bestEval.score, window.beta());
+              ? searchPVS<meta, true, true>(context, frame, context.maxDepth, context.maxDepth, moveIndex, picked, alpha, window.beta())
+              : searchPVS<meta, true, false>(context, frame, context.maxDepth, context.maxDepth - 1, moveIndex, picked, alpha, window.beta());
           });
 
           if (context.aborted) [[unlikely]] {
@@ -745,12 +770,15 @@ namespace bb::searching {
 
           if (eval.score > bestEval.score) {
             bestEval = eval;
-            bestMove = move;
-            pvTable_.update(0, bestMove);
-            if (bestEval.score >= window.beta()) {
-              recordCutoff<meta.side>(0, context.maxDepth, picker.moves(), moveIndex, move, capturedPiece, Move{}, Move{});
-              ttInfo.move = bestMove;
-              break;
+            if (eval.score > alpha) {
+              alpha = eval.score;
+              bestMove = move;
+              pvTable_.update(0, bestMove);
+              if (eval.score >= window.beta()) {
+                recordCutoff<meta.side>(0, context.maxDepth, picker.moves(), moveIndex, move, capturedPiece, Move{}, Move{});
+                ttInfo.move = bestMove;
+                break;
+              }
             }
           }
         }

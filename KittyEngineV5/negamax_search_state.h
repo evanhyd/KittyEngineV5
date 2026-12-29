@@ -15,6 +15,7 @@
 #include <span>
 
 namespace bb::searching {
+  inline constexpr int32_t kNoBestScore = evaluation::kCheckmateLossScore - 1;
   inline constexpr int32_t kMaxNonMateScore = evaluation::kCheckmateWinScore - 2 * kMaxDepthHardCutoff - 1;
 
   inline bool isCheckmateScore(int32_t score) noexcept {

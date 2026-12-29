@@ -55,11 +55,11 @@ namespace bb::searching {
       if (score >= beta_) {
         beta_ = (score >= 30'000)
           ? evaluation::kCheckmateWinScore
-          : std::min(evaluation::kCheckmateWinScore, beta_ + delta);
+          : std::min(evaluation::kCheckmateWinScore, score + delta);
       } else if (score <= alpha_) {
         alpha_ = (score <= -30'000)
           ? evaluation::kCheckmateLossScore
-          : std::max(evaluation::kCheckmateLossScore, alpha_ - delta);
+          : std::max(evaluation::kCheckmateLossScore, score - delta);
       }
       return true;
     }

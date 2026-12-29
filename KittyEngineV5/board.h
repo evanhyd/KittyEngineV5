@@ -17,7 +17,7 @@
 namespace bb {
   template <searching::SearchingPolicy SearchPolicy, time_control::TimeControlPolicy TimePolicy>
   class Board {
-    static constexpr int kMinTimeCheckDepth = 10;
+    static constexpr int kMinTimeCheckDepth = 1;
     BoardState state_;
     SearchPolicy searchPolicy_;
     TimePolicy timePolicy_;

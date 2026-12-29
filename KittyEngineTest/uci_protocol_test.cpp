@@ -1154,20 +1154,19 @@ namespace {
   };
 }
 
-TEST(InSearchTimeCheck, Depth10PreconditionEnforced) {
+TEST(InSearchTimeCheck, Depth1PreconditionEnforced) {
   std::vector<bool> hasTimeCheckPerDepth;
   TimeParamRecordingPolicy policy{&hasTimeCheckPerDepth};
   TestTimePolicy timePolicy{kTestTimePercentage};
   Board board{policy, timePolicy};
 
-  board.search(12, std::nullopt, [](const searching::SearchResult&) {});
+  board.search(4, std::nullopt, [](const searching::SearchResult&) {});
 
-  ASSERT_EQ(hasTimeCheckPerDepth.size(), 12u);
-  for (size_t i = 0; i < 10; ++i) {
-    EXPECT_FALSE(hasTimeCheckPerDepth[i]) << "Depth " << (i + 1) << " should not have hard time check";
+  ASSERT_EQ(hasTimeCheckPerDepth.size(), 4u);
+  EXPECT_FALSE(hasTimeCheckPerDepth[0]) << "Depth 1 should not have hard time check";
+  for (size_t i = 1; i < 4; ++i) {
+    EXPECT_TRUE(hasTimeCheckPerDepth[i]) << "Depth " << (i + 1) << " should have hard time check";
   }
-  EXPECT_TRUE(hasTimeCheckPerDepth[10]) << "Depth 11 should have hard time check";
-  EXPECT_TRUE(hasTimeCheckPerDepth[11]) << "Depth 12 should have hard time check";
 }
 
 namespace {
