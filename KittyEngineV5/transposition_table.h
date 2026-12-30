@@ -7,6 +7,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <new>
 #include <stdexcept>
@@ -24,7 +25,9 @@ namespace bb {
       UpperBound = 3,
     };
 
-    struct alignas(32) Entry {
+    static constexpr size_t kEntrySizeBytes = 32;
+
+    struct alignas(kEntrySizeBytes) Entry {
       ZobristHash::Hash key = 0;              // 8 bytes (0..7)
       int32_t score = 0;                      // 4 bytes (8..11)
       int32_t staticScore = 0;                // 4 bytes (12..15)
@@ -55,7 +58,7 @@ namespace bb {
     };
     static_assert(std::is_aggregate_v<Entry>, "Entry must remain an aggregate for designated initializers");
     static_assert(std::is_trivially_copyable_v<Entry>, "Entry must be trivially copyable");
-    static_assert(sizeof(Entry) == 32, "Entry must be exactly 32 bytes to fit into a cache");
+    static_assert(sizeof(Entry) == kEntrySizeBytes, "Entry must be exactly 32 bytes to fit into a cache");
 
     static constexpr size_t kBucketSize = std::hardware_constructive_interference_size / sizeof(Entry);
 
@@ -65,8 +68,11 @@ namespace bb {
     static_assert(sizeof(TTBucket) <= std::hardware_constructive_interference_size, "TTBucket must fit into a cache line");
 
   private:
+    static constexpr int kAgePenaltyPerTurn = 4;
+    static constexpr int kPVDepthBonus = 4;
+    static constexpr int kExactDepthBonus = 1;
+
     const size_t numBuckets_;
-    const size_t capacity_;
     std::unique_ptr<TTBucket[]> buckets_;
     uint16_t currentAge_ = 0;
 
@@ -74,18 +80,22 @@ namespace bb {
       return key & (numBuckets_ - 1);
     }
 
+    [[nodiscard]] constexpr int getAgeDiff(uint16_t entryAge) const noexcept {
+      return static_cast<int>(static_cast<uint16_t>(currentAge_ - entryAge));
+    }
+
     [[nodiscard]] constexpr int getEffectiveDepth(const Entry& slot) const noexcept {
       if (!slot.isValid()) {
-        return -1000;
+        return std::numeric_limits<int16_t>::min();
       }
-      const int ageDiff = currentAge_ - slot.age;
-      const int pvAndExactBonus = (slot.isPV ? 4 : 0) + (slot.isExact() ? 1 : 0);
-      return slot.depth + pvAndExactBonus - 4 * ageDiff;
+      return slot.depth
+           + (slot.isPV ? kPVDepthBonus : 0)
+           + (slot.isExact() ? kExactDepthBonus : 0)
+           - kAgePenaltyPerTurn * getAgeDiff(slot.age);
     }
 
     void updateSlot(Entry& slot, const Entry& entry) noexcept {
-      const int ageDiff = currentAge_ - slot.age;
-      if ((entry.isExact() && !slot.isExact()) || (entry.isPV && !slot.isPV) || (entry.depth > slot.depth - 4 * ageDiff)) {
+      if ((entry.isExact() && !slot.isExact()) || (entry.isPV && !slot.isPV) || (entry.depth > slot.depth - kAgePenaltyPerTurn * getAgeDiff(slot.age))) {
         slot.score = entry.score;
         slot.depth = entry.depth;
         slot.scoreType = entry.scoreType;
@@ -107,16 +117,11 @@ namespace bb {
 
   public:
     explicit TranspositionTable(size_t capacity)
-      : numBuckets_(capacity / kBucketSize),
-      capacity_(capacity) {
+      : numBuckets_(capacity / kBucketSize) {
       if (!std::has_single_bit(capacity) || capacity < kBucketSize) {
         throw std::invalid_argument("transposition table entry size must be a power of two and at least bucket size");
       }
       buckets_ = std::make_unique<TTBucket[]>(numBuckets_);
-    }
-
-    [[nodiscard]] size_t capacity() const noexcept {
-      return capacity_;
     }
 
     void age() noexcept {
@@ -132,42 +137,32 @@ namespace bb {
     }
 
     void put(const Entry& entry) noexcept {
-      auto& bucket = buckets_[getIndex(entry.key)];
-      auto& slot0 = bucket.entries[0];
-      auto& slot1 = bucket.entries[1];
+      auto& entries = buckets_[getIndex(entry.key)].entries;
 
       // Update existing entry if present
-      if (slot0.isValid() && slot0.key == entry.key) {
-        updateSlot(slot0, entry);
-        return;
-      }
-      if (slot1.isValid() && slot1.key == entry.key) {
-        updateSlot(slot1, entry);
+      if (const auto it = std::find_if(entries.begin(), entries.end(), [&entry](const Entry& slot) noexcept {
+            return slot.isValid() && slot.key == entry.key;
+          }); it != entries.end()) {
+        updateSlot(*it, entry);
         return;
       }
 
       // Pick slot with lower retention value (empty slots have lowest value)
-      const int effectiveDepth0 = getEffectiveDepth(slot0);
-      const int effectiveDepth1 = getEffectiveDepth(slot1);
-      const bool pick0 = (effectiveDepth0 <= effectiveDepth1);
-      auto& targetSlot = pick0 ? slot0 : slot1;
-      const int minEffectiveDepth = pick0 ? effectiveDepth0 : effectiveDepth1;
-      const int entryBonus = entry.isPV ? 4 : 0;
-      if (entry.depth + entryBonus >= minEffectiveDepth) {
-        targetSlot = entry;
-        targetSlot.age = currentAge_;
+      const auto target = std::min_element(entries.begin(), entries.end(), [this](const Entry& a, const Entry& b) noexcept {
+        return getEffectiveDepth(a) < getEffectiveDepth(b);
+      });
+      if (entry.depth + (entry.isPV ? kPVDepthBonus : 0) >= getEffectiveDepth(*target)) {
+        *target = entry;
+        target->age = currentAge_;
       }
     }
 
     [[nodiscard]] const Entry* get(ZobristHash::Hash key) const noexcept {
-      const auto& bucket = buckets_[getIndex(key)];
-      if (bucket.entries[0].isValid() && bucket.entries[0].key == key) {
-        return &bucket.entries[0];
-      }
-      if (bucket.entries[1].isValid() && bucket.entries[1].key == key) {
-        return &bucket.entries[1];
-      }
-      return nullptr;
+      const auto& entries = buckets_[getIndex(key)].entries;
+      const auto it = std::find_if(entries.begin(), entries.end(), [key](const Entry& slot) noexcept {
+        return slot.isValid() && slot.key == key;
+      });
+      return it != entries.end() ? &*it : nullptr;
     }
 
     void clear() noexcept {

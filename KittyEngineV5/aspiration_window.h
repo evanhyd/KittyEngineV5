@@ -1,38 +1,45 @@
 #pragma once
 #include "evaluation_policy.h"
-#include "searching_policy.h"
 #include <algorithm>
-#include <cmath>
+#include <cassert>
 #include <cstdint>
+#include <cstdlib>
 
 namespace bb::searching {
 
   class AspirationWindow {
-   public:
+    static constexpr int kMinAspirationDepth = 5;
+    static constexpr int kMaxIncrementalAttempts = 3;
+    static constexpr int32_t kMateImplicationThreshold = 23'000;
+
+    int32_t alpha_ = evaluation::kCheckmateLossScore;
+    int32_t beta_ = evaluation::kCheckmateWinScore;
+    const int32_t window_;
+    const int32_t divisor_;
+    int attempt_ = 0;
+
+  public:
     AspirationWindow(int depth, int32_t score, int32_t aspirationWindow, int32_t divisor) noexcept
       : window_(aspirationWindow), divisor_(divisor) {
-      if (depth <= 4) {
-        alpha_ = evaluation::kCheckmateLossScore;
-        beta_  = evaluation::kCheckmateWinScore;
+      assert(aspirationWindow > 0);
+      assert(divisor > 0);
+      if (depth < kMinAspirationDepth) {
         return;
       }
 
-      const int32_t delta = std::max(aspirationWindow, std::abs(score) / divisor_);
-      constexpr int kMateImplicationThreshold = 23'000; // varies by the evaluation
+      const int32_t delta = std::max(window_, std::abs(score) / divisor_);
       if (score >= kMateImplicationThreshold) {
         alpha_ = score - delta;
-        beta_  = evaluation::kCheckmateWinScore;
       } else if (score <= -kMateImplicationThreshold) {
-        alpha_ = evaluation::kCheckmateLossScore;
-        beta_  = score + delta;
+        beta_ = score + delta;
       } else {
         alpha_ = score - delta;
-        beta_  = score + delta;
+        beta_ = score + delta;
       }
     }
 
-    [[nodiscard]] int32_t alpha() const noexcept { return alpha_; }
-    [[nodiscard]] int32_t beta() const noexcept { return beta_; }
+    [[nodiscard]] constexpr int32_t alpha() const noexcept { return alpha_; }
+    [[nodiscard]] constexpr int32_t beta() const noexcept { return beta_; }
 
     bool expand(int32_t score) noexcept {
       if ((score > alpha_ && score < beta_) ||
@@ -41,35 +48,26 @@ namespace bb::searching {
         return false;
       }
 
-      ++attempt_;
-      if (attempt_ >= 3) {
-        if (score >= beta_) beta_ = evaluation::kCheckmateWinScore;
-        if (score <= alpha_) alpha_ = evaluation::kCheckmateLossScore;
+      // Extend and cap to mating score if expand too many times or close enough.
+      if (++attempt_ >= kMaxIncrementalAttempts || std::abs(score) >= kMateImplicationThreshold) {
+        if (score >= beta_) {
+          beta_ = evaluation::kCheckmateWinScore;
+        } else {
+          alpha_ = evaluation::kCheckmateLossScore;
+        }
         return true;
       }
 
-      const int32_t delta = (attempt_ == 1)
-        ? std::max(window_ * 2, (std::abs(score) * 2) / divisor_)
-        : std::max(window_ * 4, (std::abs(score) * 4) / divisor_);
-
+      // Expand the window proportionally to the fail-soft score magnitude.
+      const int32_t scale = 1 << attempt_;
+      const int32_t delta = std::max(window_ * scale, (std::abs(score) * scale) / divisor_);
       if (score >= beta_) {
-        beta_ = (score >= 30'000)
-          ? evaluation::kCheckmateWinScore
-          : std::min(evaluation::kCheckmateWinScore, score + delta);
-      } else if (score <= alpha_) {
-        alpha_ = (score <= -30'000)
-          ? evaluation::kCheckmateLossScore
-          : std::max(evaluation::kCheckmateLossScore, score - delta);
+        beta_ = std::min(evaluation::kCheckmateWinScore, score + delta);
+      } else {
+        alpha_ = std::max(evaluation::kCheckmateLossScore, score - delta);
       }
       return true;
     }
-
-   private:
-    int32_t alpha_ = evaluation::kCheckmateLossScore;
-    int32_t beta_  = evaluation::kCheckmateWinScore;
-    const int32_t window_;
-    const int32_t divisor_;
-    int attempt_ = 0;
   };
 
 }  // namespace bb::searching

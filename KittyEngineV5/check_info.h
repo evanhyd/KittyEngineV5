@@ -3,6 +3,8 @@
 #include "boardstate.h"
 #include "move.h"
 #include <array>
+#include <bit>
+#include <numeric>
 
 #ifdef _MSC_VER
 #pragma warning(push)
@@ -22,10 +24,8 @@ namespace bb::searching {
     }
 
     constexpr bool givesCastlingCheck(const BoardState& state, Square srce, Square dest) const noexcept {
-      const Square rookTo = dest > srce ? dest - 1 : dest + 1;
-      const Bitboard bothOccupancy = state.getOccupancy(White) | state.getOccupancy(Black);
-      const Bitboard occupancy = setSquare(unsetSquare(bothOccupancy, srce), dest);
-      return isSquareSet(getAttack<Rook>(enemyKingSquare_, occupancy), rookTo);
+      const Bitboard occupancy = setSquare(unsetSquare(state.getOccupancy(White) | state.getOccupancy(Black), srce), dest);
+      return isSquareSet(getAttack<Rook>(enemyKingSquare_, occupancy), std::midpoint(srce, dest));
     }
 
     template <Side ally>
@@ -55,7 +55,7 @@ namespace bb::searching {
       for (; sliders; sliders = popPiece(sliders)) {
         const Square sliderSquare = peekPiece(sliders);
         const Bitboard blockers = kSquareBetweenMasks[enemyKingSquare][sliderSquare] & allyOccupancy;
-        if (popPiece(blockers) == 0) {
+        if (std::has_single_bit(blockers)) {
           discoveredCheckBlockers |= blockers;
         }
       }

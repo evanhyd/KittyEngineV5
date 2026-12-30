@@ -114,6 +114,9 @@
     <ClInclude Include="staged_move_picker.h">
       <Filter>Cores\Searching Policies</Filter>
     </ClInclude>
+    <ClInclude Include="static_exchange_evaluation.h">
+      <Filter>Cores\Searching Policies</Filter>
+    </ClInclude>
     <ClInclude Include="node_meta.h">
       <Filter>Cores\Searching Policies</Filter>
     </ClInclude>

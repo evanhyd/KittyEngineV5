@@ -204,6 +204,7 @@
     <ClInclude Include="searching_policy.h" />
     <ClInclude Include="negamax_search_state.h" />
     <ClInclude Include="staged_move_picker.h" />
+    <ClInclude Include="static_exchange_evaluation.h" />
     <ClInclude Include="time_control_policy.h" />
     <ClInclude Include="transposition_table.h" />
     <ClInclude Include="uci_protocol.h" />

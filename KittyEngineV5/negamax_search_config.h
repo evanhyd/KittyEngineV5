@@ -11,9 +11,15 @@
 
 namespace bb::searching {
   struct NegamaxSearchConfig {
-    // Aspiration Window
-    int32_t aspirationWindow;
-    static constexpr int32_t aspirationWindowDivisor = 6;
+    // Hot per-node search parameters (QSearch + internal nodes first)
+    // SEE Piece Values (Pawn and King are fixed anchors; Knight..Queen are tunable)
+    std::array<int32_t, kPieceSize> seePieceValues{ 100, 300, 325, 500, 900, 10000 };
+
+    // Move Ordering
+    int32_t goodCaptureSeeMargin;
+
+    // Improving Heuristic
+    int32_t improvingThreshold;
 
     // Reverse Futility Pruning (Static Null Move Pruning)
     static constexpr int reverseFutilityDepth = 7;
@@ -39,30 +45,10 @@ namespace bb::searching {
     int32_t futilityBase;
     int32_t futilityImprovingBonus;
 
-    // Move Ordering
-    int32_t goodCaptureSeeMargin;
-
-    // SEE Piece Values (Pawn and King are fixed anchors; Knight..Queen are tunable)
-    std::array<int32_t, kPieceSize> seePieceValues{ 100, 300, 300, 500, 900, 10000 };
-
     // SEE Pruning
     static constexpr int seePruningDepth = 6;
     int32_t seePruningMultiplier;
     int32_t seePruningBase;
-
-    // Late Move Pruning
-    static constexpr int lateMovePruningDepth = 6;
-    static constexpr int lateMovePruningBase = 3;
-
-    // Late Move Reductions
-    static constexpr int lateMoveReductionDepth = 3;
-    double lateMoveReductionBase;
-    double lateMoveReductionDivisor;
-    double lateMoveReductionHistoryK;
-    double lateMoveReductionHistoryB;
-
-    // Internal Iterative Reduction
-    static constexpr int internalIterativeReductionDepth = 3;
 
     // Singular Extension
     static constexpr int singularExtensionDepth = 9;
@@ -70,14 +56,30 @@ namespace bb::searching {
     int32_t singularExtensionBase;
     int32_t singularExtensionDoubleMargin;
 
-    // Improving Heuristic
-    int32_t improvingThreshold;
+    // Late Move Pruning
+    static constexpr int lateMovePruningDepth = 6;
+    static constexpr int lateMovePruningBase = 3;
+
+    // Internal Iterative Reduction
+    static constexpr int internalIterativeReductionDepth = 3;
+
+    // Cold root-only and constructor-only parameters
+    // Aspiration Window
+    static constexpr int32_t aspirationWindowDivisor = 6;
+    int32_t aspirationWindow;
 
     // History Heuristics Limits
     int32_t maxQuietHistory;
     int32_t maxRefutationHistory;
     int32_t maxFollowupHistory;
     int32_t maxCaptureHistory;
+
+    // Late Move Reductions
+    static constexpr int lateMoveReductionDepth = 3;
+    double lateMoveReductionBase;
+    double lateMoveReductionDivisor;
+    double lateMoveReductionHistoryK;
+    double lateMoveReductionHistoryB;
     double pawnCorrectionWeight;
 
     // Safety and Stability Invariants
@@ -164,13 +166,10 @@ namespace bb::searching {
 
     void deserialize(std::istream& stream) {
       auto trim = [](std::string_view s) noexcept -> std::string_view {
-        while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
-          s.remove_prefix(1);
-        }
-        while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
-          s.remove_suffix(1);
-        }
-        return s;
+        constexpr std::string_view kWhitespace = " \t\r\n";
+        const size_t first = s.find_first_not_of(kWhitespace);
+        if (first == std::string_view::npos) return {};
+        return s.substr(first, s.find_last_not_of(kWhitespace) - first + 1);
       };
 
       auto parseValue = [](std::string_view s, auto& out) noexcept {

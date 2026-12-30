@@ -1167,7 +1167,6 @@ TEST(SearchSingularExtension, DeepSearchExtendsObviousSingularMove) {
 }
 
 TEST(StagedMovePicker, PreservesMoveCountAndIntegrityAcrossStages) {
-  constexpr searching::NodeMeta kMeta{White, searching::NodeMeta::NodeType::Internal, true, searching::NodeMeta::NullMoveMode::Disabled, false};
   BoardState state;
   state.setPosition(fen::kKiwipete);
 
@@ -1181,7 +1180,7 @@ TEST(StagedMovePicker, PreservesMoveCountAndIntegrityAcrossStages) {
 
   MoveList pickedMoves;
   for (size_t i = 0; i < originalMoves.size(); ++i) {
-    const auto [m, heuristicScore, category] = picker.pick<kMeta, false>(Move{}, state);
+    const auto [m, heuristicScore, category] = picker.pick<White, searching::StagedMovePicker::Mode::Internal>(Move{}, state);
     ASSERT_TRUE(static_cast<bool>(m));
     pickedMoves.push(m);
   }
@@ -1198,7 +1197,6 @@ TEST(StagedMovePicker, PreservesMoveCountAndIntegrityAcrossStages) {
 }
 
 TEST(StagedMovePicker, YieldsTTMoveFirstWithCorrectSEE) {
-  constexpr searching::NodeMeta kMeta{White, searching::NodeMeta::NodeType::Internal, true, searching::NodeMeta::NullMoveMode::Disabled, false};
   BoardState state;
   state.setPosition(fen::kKiwipete);
 
@@ -1216,14 +1214,13 @@ TEST(StagedMovePicker, YieldsTTMoveFirstWithCorrectSEE) {
   }
   ASSERT_TRUE(static_cast<bool>(ttMove));
 
-  const auto picked = picker.pick<kMeta, false>(ttMove, state);
+  const auto picked = picker.pick<White, searching::StagedMovePicker::Mode::Internal>(ttMove, state);
   EXPECT_EQ(picked.move, ttMove);
   EXPECT_EQ(picked.category, searching::StagedMovePicker::PickResult::Category::TTMove);
   EXPECT_EQ(picked.heuristicScore, 0);
 }
 
 TEST(StagedMovePicker, CachesExactSEEForViolentMoves) {
-  constexpr searching::NodeMeta kMeta{White, searching::NodeMeta::NodeType::Internal, true, searching::NodeMeta::NullMoveMode::Disabled, false};
   BoardState state;
   state.setPosition(fen::kKiwipete);
 
@@ -1233,20 +1230,22 @@ TEST(StagedMovePicker, CachesExactSEEForViolentMoves) {
   state.generateMoves<White>(picker.moves());
   const size_t totalMoves = picker.moves().size();
 
-  auto seeCtx = searching::StagedMovePicker::SeeContext::build(state);
+  auto seeCtx = searching::StaticExchangeEvaluator::Context::build(state);
   for (size_t i = 0; i < totalMoves; ++i) {
-    const auto [m, heuristicScore, category] = picker.pick<kMeta, false>(Move{}, state);
+    const auto [m, heuristicScore, category] = picker.pick<White, searching::StagedMovePicker::Mode::Internal>(Move{}, state);
     if (m.isViolentMove()) {
-      const int32_t directSee = searching::StagedMovePicker::staticExchangeEvaluation<White>(state, m, seeCtx, config.seePieceValues);
+      const Piece victim = searching::StaticExchangeEvaluator::resolveVictim<White>(state, m);
+      const int32_t directSee = searching::StaticExchangeEvaluator::evaluate<White>(state, m, victim, seeCtx, config.seePieceValues);
       EXPECT_EQ(heuristicScore, directSee);
     } else {
-      EXPECT_EQ(heuristicScore, history.getQuietScore<White>(m, {}, {}));
+      int16_t quietScore = 0;
+      history.scoreQuiets<White>(std::span<const Move>{&m, 1}, &quietScore, {}, {});
+      EXPECT_EQ(heuristicScore, quietScore);
     }
   }
 }
 
 TEST(StagedMovePicker, StrictStageOrderMaintained) {
-  constexpr searching::NodeMeta kMeta{White, searching::NodeMeta::NodeType::Internal, true, searching::NodeMeta::NullMoveMode::Disabled, false};
   const std::vector<std::string_view> fens = {
     fen::kStartPosition,
     fen::kKiwipete,
@@ -1267,22 +1266,25 @@ TEST(StagedMovePicker, StrictStageOrderMaintained) {
     const size_t totalMoves = picker.moves().size();
     if (totalMoves == 0) continue;
 
-    auto seeCtx = searching::StagedMovePicker::SeeContext::build(state);
+    auto seeCtx = searching::StaticExchangeEvaluator::Context::build(state);
     int lastStage = 0; // 1: GoodViolent, 2: Quiet/Killer, 3: BadViolent
     for (size_t i = 0; i < totalMoves; ++i) {
-      const auto [m, heuristicScore, category] = picker.pick<kMeta, false>(Move{}, state);
+      const auto [m, heuristicScore, category] = picker.pick<White, searching::StagedMovePicker::Mode::Internal>(Move{}, state);
       ASSERT_TRUE(static_cast<bool>(m));
 
       int stage = 0;
       if (m.isViolentMove()) {
-        const int32_t realSee = searching::StagedMovePicker::staticExchangeEvaluation<White>(state, m, seeCtx, config.seePieceValues);
+        const Piece victim = searching::StaticExchangeEvaluator::resolveVictim<White>(state, m);
+        const int32_t realSee = searching::StaticExchangeEvaluator::evaluate<White>(state, m, victim, seeCtx, config.seePieceValues);
         const Piece promo = m.getPromotedPieceType();
         const bool isGood = (promo == Queen) || (promo == NoPiece && realSee >= 0);
         stage = isGood ? 1 : 3;
         EXPECT_EQ(heuristicScore, realSee) << "Violent move SEE mismatch for move " << i << " in FEN: " << fenStr;
       } else {
         stage = 2;
-        EXPECT_EQ(heuristicScore, history.getQuietScore<White>(m, {}, {}));
+        int16_t quietScore = 0;
+        history.scoreQuiets<White>(std::span<const Move>{&m, 1}, &quietScore, {}, {});
+        EXPECT_EQ(heuristicScore, quietScore);
       }
 
       if (stage == 3) {
@@ -1298,7 +1300,6 @@ TEST(StagedMovePicker, StrictStageOrderMaintained) {
 }
 
 TEST(StagedMovePicker, BadViolentAtEndOfListIsNotClassifiedAsQuiet) {
-  constexpr searching::NodeMeta kMeta{White, searching::NodeMeta::NodeType::Internal, true, searching::NodeMeta::NullMoveMode::Disabled, false};
   BoardState state;
   // Position where White Queen on d1 can capture on d7 with negative SEE, and White also has quiet moves
   state.setPosition(fen::kKiwipete);
@@ -1313,10 +1314,11 @@ TEST(StagedMovePicker, BadViolentAtEndOfListIsNotClassifiedAsQuiet) {
   std::optional<Move> quietMove;
   std::optional<Move> badCapture;
 
-  auto seeCtx = searching::StagedMovePicker::SeeContext::build(state);
+  auto seeCtx = searching::StaticExchangeEvaluator::Context::build(state);
   for (const auto m : moves) {
     if (m.isViolentMove()) {
-      if (searching::StagedMovePicker::staticExchangeEvaluation<White>(state, m, seeCtx, config.seePieceValues) < 0) {
+      const Piece victim = searching::StaticExchangeEvaluator::resolveVictim<White>(state, m);
+      if (searching::StaticExchangeEvaluator::evaluate<White>(state, m, victim, seeCtx, config.seePieceValues) < 0) {
         badCapture = m;
       }
     } else if (!quietMove) {
@@ -1333,20 +1335,20 @@ TEST(StagedMovePicker, BadViolentAtEndOfListIsNotClassifiedAsQuiet) {
   picker.moves().push(*badCapture);
 
   // First pick must be the quiet move (since there are no good violent moves)
-  const auto pick1 = picker.pick<kMeta, false>(Move{}, state);
+  const auto pick1 = picker.pick<White, searching::StagedMovePicker::Mode::Internal>(Move{}, state);
   EXPECT_EQ(pick1.move, *quietMove);
   EXPECT_FALSE(pick1.isBadViolent());
 
   // Second pick must be the bad capture!
-  const auto pick2 = picker.pick<kMeta, false>(Move{}, state);
+  const auto pick2 = picker.pick<White, searching::StagedMovePicker::Mode::Internal>(Move{}, state);
   EXPECT_EQ(pick2.move, *badCapture);
   EXPECT_TRUE(pick2.isBadViolent()) << "BUG CONFIRMED: Bad capture at end was NOT flagged as bad violent move!";
-  EXPECT_EQ(pick2.heuristicScore, searching::StagedMovePicker::staticExchangeEvaluation<White>(state, *badCapture, seeCtx, config.seePieceValues))
+  const Piece badVictim = searching::StaticExchangeEvaluator::resolveVictim<White>(state, *badCapture);
+  EXPECT_EQ(pick2.heuristicScore, searching::StaticExchangeEvaluator::evaluate<White>(state, *badCapture, badVictim, seeCtx, config.seePieceValues))
     << "BUG CONFIRMED: Bad capture at end did NOT receive cached SEE!";
 }
 
-TEST(StagedMovePicker, RePickRestoresStageAndPointersWithoutLosingMoves) {
-  constexpr searching::NodeMeta kMeta{White, searching::NodeMeta::NodeType::Internal, true, searching::NodeMeta::NullMoveMode::Disabled, false};
+TEST(StagedMovePicker, RestartRestoresStageAndPointersWithoutLosingMoves) {
   BoardState state;
   state.setPosition(fen::kKiwipete);
 
@@ -1359,17 +1361,17 @@ TEST(StagedMovePicker, RePickRestoresStageAndPointersWithoutLosingMoves) {
 
   MoveList firstPass;
   for (size_t i = 0; i < totalMoves; ++i) {
-    const auto [m, heuristicScore, category] = picker.pick<kMeta, false>(Move{}, state);
+    const auto [m, heuristicScore, category] = picker.pick<White, searching::StagedMovePicker::Mode::Internal>(Move{}, state);
     firstPass.push(m);
   }
   EXPECT_EQ(firstPass.size(), totalMoves);
 
-  // Call rePick() and pick again.
-  picker.rePick();
+  // Call restart() and pick again.
+  picker.restart();
 
   MoveList secondPass;
   for (size_t i = 0; i < totalMoves; ++i) {
-    const auto [m, heuristicScore, category] = picker.pick<kMeta, false>(Move{}, state);
+    const auto [m, heuristicScore, category] = picker.pick<White, searching::StagedMovePicker::Mode::Internal>(Move{}, state);
     secondPass.push(m);
   }
   EXPECT_EQ(secondPass.size(), totalMoves);
@@ -1378,7 +1380,7 @@ TEST(StagedMovePicker, RePickRestoresStageAndPointersWithoutLosingMoves) {
     for (const auto picked : secondPass) {
       if (picked == orig) ++count;
     }
-    EXPECT_EQ(count, 1) << "Move not found or duplicated after rePick: " << notation::moveToString(orig);
+    EXPECT_EQ(count, 1) << "Move not found or duplicated after restart: " << notation::moveToString(orig);
   }
 }
 

@@ -14,7 +14,6 @@ namespace bb {
     inline constexpr int kMaxDepthHardCutoff = 64;
     inline constexpr size_t kMaxHistorySize = 256;
     using PositionHistory = SmallVec<ZobristHash::Hash, kMaxHistorySize>;
-    using PVLine = SmallVec<Move, kMaxDepthHardCutoff + 1>;
 
     struct SearchParam {
       int maxDepth;

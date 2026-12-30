@@ -45,7 +45,7 @@ namespace {
     std::vector<std::vector<Move>>* pvSnapshots = nullptr;
     int* resetCalls = nullptr;
     std::vector<size_t>* historySizes = nullptr;
-    std::deque<searching::PVLine> pvLinesStorage;
+    std::deque<std::vector<Move>> pvLinesStorage;
 
     void reset() {
       if (resetCalls) {
@@ -69,16 +69,16 @@ namespace {
       }
       MoveList moves;
       state.generateMoves<ally>(moves);
-      searching::PVLine pvLine;
+      std::vector<Move> pvLine;
       if (!moves.empty()) {
-        pvLine.push(moves[0]);
+        pvLine.push_back(moves[0]);
         if (param.maxDepth > 1) {
           BoardState nextState = state;
           nextState.makeMove<ally>(moves[0], testing_support::NoOpMoveCallback{});
           MoveList replies;
           nextState.generateMoves<getOtherSide(ally)>(replies);
           if (!replies.empty()) {
-            pvLine.push(replies[0]);
+            pvLine.push_back(replies[0]);
           }
         }
       }
@@ -184,7 +184,7 @@ namespace {
   };
 
   struct DummyPVSearchPolicy {
-    searching::PVLine pvToReturn;
+    SmallVec<Move, searching::kMaxDepthHardCutoff + 1> pvToReturn;
 
     void reset() {}
     void resetTurn() {}
@@ -428,7 +428,8 @@ TEST(SearchFrame, ReducedAndNullMoveSearchesKeepLegalPVAndWarmTTResult) {
   searching::SearchResult warm{};
   board.search(5, std::nullopt, [&](const searching::SearchResult& r) { warm = r; });
   ASSERT_TRUE(static_cast<bool>(warm.move));
-  EXPECT_EQ(warm.score, cold.score);
+  // Pawn correction history persists across searches, so warm score may drift slightly on the same PV.
+  EXPECT_NEAR(warm.score, cold.score, 5);
   EXPECT_EQ(warm.move, cold.move);
   EXPECT_EQ(warm.pvLine.size(), coldPV.size());
   EXPECT_TRUE(std::equal(warm.pvLine.begin(), warm.pvLine.end(), coldPV.begin()));
